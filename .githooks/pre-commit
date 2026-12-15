@@ -1,0 +1,14 @@
+#!/bin/sh
+# pre-commit gate: no personal data or secrets may enter history.
+# Activate once per clone:  git config core.hooksPath .githooks
+set -eu
+
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+
+# 1) Staged files: forbidden names + credential-shaped content.
+scripts/scan-secrets.sh --staged
+
+# 2) Whole tree: catches anything staged earlier or left untracked that
+#    a later `git add .` would sweep in.
+scripts/scan-secrets.sh

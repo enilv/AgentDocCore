@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "documents": [
+    {"id":"care","title":"합성 관리 안내","pages":[
+      "프리필터는 그늘에서 58분 동안 말립니다. 프리필터는 미지근한 물로 가볍게 헹굽니다.",
+      "세척통은 마개를 뺀 경우에만 물로 27초 헹구며, 마개가 붙어 있을 때는 헹구지 않는다. 세척통은 헹군 뒤 46분 말린다.",
+      "거름망은 그늘에서 42분 동안 말립니다. 거름망은 부드러운 솔로 닦아 냅니다."
+    ]},
+    {"id":"sheet","title":"합성 장비 제원","pages":[
+      "K517의 정격 출력은 340 W입니다.",
+      "Z238의 정격 출력은 880 W입니다.",
+      "Z238의 정격 출력은 990 W입니다.",
+      "L713의 정격 출력은 240 W입니다."
+    ]},
+    {"id":"other","title":"합성 부록","pages":[
+      "K517의 정격 출력은 370 W입니다.",
+      "L713의 정격 출력은 240 W입니다."
+    ]}
+  ],
+  "cases": [
+    {"id":"rinse","variants":[{"kind":"direct","query":"프리필터는 어떻게 헹구나요?"}],
+     "document":"care","pages":[1],"evidenceAll":["미지근한 물"],"answerAll":["미지근한 물","헹굽니다"],"rewriteAny":["필터"],"refusal":false},
+    {"id":"condition","variants":[{"kind":"long","query":"세척통을 헹구려면 어떤 조건을 지키고 어떻게 해야 해?"}],
+     "document":"care","pages":[2],"evidenceAll":["27초"],"answerAll":["마개를 뺀 경우에만","27초","헹구지 않는다"],"rewriteAny":["조건"],"refusal":false},
+    {"id":"wrong-action","variants":[{"kind":"no-answer","query":"거름망은 어떤 물로 헹구나요?"}],
+     "pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true},
+    {"id":"across-documents","variants":[{"kind":"direct","query":"K517의 정격 출력은 얼마인가요?"}],
+     "pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true},
+    {"id":"across-pages","variants":[{"kind":"direct","query":"Z238의 정격 출력은 얼마인가요?"}],
+     "pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true},
+    {"id":"scoped","variants":[{"kind":"scope","query":"K517의 정격 출력은 얼마인가요?"}],
+     "document":"sheet","scope":"sheet","pages":[1],"evidenceAll":["340 W"],"answerAll":["340 W"],"rewriteAny":["출력"],"refusal":false},
+    {"id":"missing-model","variants":[{"kind":"no-answer","query":"K518의 정격 출력은 얼마인가요?"}],
+     "pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true}
+  ]
+}

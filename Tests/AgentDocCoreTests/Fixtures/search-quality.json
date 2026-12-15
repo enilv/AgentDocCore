@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "documents": [
+    {"id":"vehicle","title":"공개 합성 차량 문서","pages":[
+      "타이어 규격\n샘플 차량의 기본 타이어 규격은 235/55 R19이며 휠은 19 인치입니다. 타이어 속도등급은 V입니다. 이 문서의 수치는 테스트용 가상 값입니다.",
+      "타이어 공기압\n차가운 타이어의 앞바퀴 추천 공기압은 36 psi이고 뒷바퀴는 38 psi입니다. 적재 조건과 앞뒤 위치를 구분하십시오.",
+      "급속 충전 시간\n350 kW 급속 충전기를 사용할 때 배터리 10%에서 80%까지 충전 시간은 24 분입니다. 저온에서는 충전 시간이 늘어날 수 있습니다.",
+      "배터리 방전 시 조치\n12 V 배터리가 방전되어 시동이 걸리지 않으면 안전한 곳에서 긴급출동을 요청하십시오. 고전압 배터리를 직접 분해하지 마십시오.",
+      "와이퍼 교체\n와이퍼를 교체하려면 시동을 끈 후 20 초 이내에 스위치를 2 초 이상 올리십시오.",
+      "견인 방법\n차량 견인은 모든 바퀴를 들어 올린 평판 견인차를 이용하십시오. 구동 바퀴를 지면에 둔 채 견인하지 마십시오."
+    ]},
+    {"id":"appliance","title":"공개 합성 가전 문서","pages":[
+      "필터 교체 주기\n공기청정기 필터 교체 주기는 6 개월입니다. 먼지가 많은 환경에서는 필터를 더 자주 확인하십시오.",
+      "필터 세척 금지\n집진 필터는 물로 세척하지 마십시오. 물에 담그면 필터가 손상됩니다. 프리필터만 물로 세척할 수 있습니다.",
+      "보증 기간\n공기청정기 무상 보증 기간은 구매일로부터 24 개월입니다. 사용자 과실에 의한 파손은 제외됩니다.",
+      "설치 간격\n공기청정기를 설치할 때 벽과 20 cm 이상 간격을 두십시오. 공기 흡입구를 막지 마십시오."
+    ]},
+    {"id":"device","title":"공개 합성 전자기기 문서","pages":[
+      "B200 정격 출력\nB200의 정격 출력은 750 W이며 배터리 용량은 1.2 kWh입니다. 이 수치는 가상 테스트 데이터입니다.",
+      "B2000 정격 출력\nB2000의 정격 출력은 1200 W입니다. B2000은 별도의 제품입니다.",
+      "B200 제품 크기\nB200의 폭은 250 mm이고 높이는 180 mm이며 무게는 2.5 kg입니다.",
+      "배터리 보증\n배터리 무상 보증 기간은 18 개월입니다. 정상 사용 중 발생한 제조 결함만 해당됩니다.",
+      "연결 금지 조건\n0.5 A 이상에서는 연결하지 마십시오. 과전류로 인해 기기가 손상될 수 있습니다.",
+      "재설정 방법\n네트워크 설정을 초기화하려면 재설정 버튼을 5 초 동안 누르십시오. 초기화하면 저장된 와이파이 설정이 삭제됩니다."
+    ]},
+    {"id":"housing","title":"공개 합성 생활 계약 문서","pages":[
+      "임대차 계약 조건\n계약 만료일은 2027년 8월 31일입니다. 임대차 보증금은 3000만원입니다.",
+      "관리비 납부\n관리비 납부 기한은 매월 25일입니다. 수도 요금은 별도로 청구됩니다.",
+      "누수 발생 시 조치\n누수가 발생하면 수도 밸브를 잠그고 관리실에 연락하십시오. 젖은 전기 콘센트를 만지지 마십시오."
+    ]},
+    {"id":"policy","title":"공개 합성 생활 정책 문서","pages":[
+      "반품 신청\n미개봉 제품의 반품 신청 기한은 수령 후 7일입니다. 사용한 제품은 단순 변심 반품이 불가능합니다.",
+      "예약 취소\n예약 취소는 이용일 3일 전까지 가능합니다. 이용일 당일에는 환불되지 않습니다.",
+      "복용 안내\n이 자료는 의료 조언이 아닌 합성 검색 테스트입니다. 테스트 항목은 식후 30분에 확인합니다. 실제 복약에 사용하지 마십시오."
+    ]}
+  ],
+  "cases": [
+    {"id":"wheel","document":"vehicle","pages":[1],"evidenceAll":["235/55 R19"],"answerAll":["235/55 R19"],"rewriteAny":["타이어","휠"],"refusal":false,"variants":[
+      {"kind":"direct","query":"타이어 규격"},{"kind":"colloquial","query":"바퀴 사이즈 알려줘"},{"kind":"inflection","query":"타이어의 규격은 어떻게 되나요?"},{"kind":"english","query":"tire size specification"},{"kind":"spacing","query":"타이어규격 알려줘"},{"kind":"long","query":"교체하려고 하는데 어떤 걸 사야 할지 잘 모르겠어 내 차에 맞는 바퀴 규격 좀 찾아줄래"}]},
+    {"id":"pressure","document":"vehicle","pages":[2],"evidenceAll":["36 psi","38 psi"],"answerAll":["36 psi"],"rewriteAny":["공기압"],"refusal":false,"variants":[
+      {"kind":"direct","query":"앞 타이어 공기압"},{"kind":"colloquial","query":"앞바퀴 바람 얼마나 넣어?"},{"kind":"inflection","query":"타이어 공기압은 얼마야"},{"kind":"english","query":"front tire pressure psi"},{"kind":"numeric","query":"36psi가 앞바퀴 공기압인가요?"},{"kind":"long","query":"아침에 차를 타려고 하는데 앞 타이어가 조금 눌려 보여서 공기압을 확인하려고 해 적정 값이 얼마인지 알려줘"}]},
+    {"id":"charging","document":"vehicle","pages":[3],"evidenceAll":["24 분","350 kW"],"answerAll":["24 분"],"rewriteAny":["충전"],"refusal":false,"variants":[
+      {"kind":"direct","query":"급속 충전 시간"},{"kind":"colloquial","query":"충전 얼마나 걸려?"},{"kind":"inflection","query":"충전하는 데 걸리는 시간이 궁금해"},{"kind":"english","query":"charging time from 10% to 80%"},{"kind":"numeric","query":"350kW 충전이면 얼마나 걸려?"},{"kind":"long","query":"여행 가는 길에 잠깐 충전하고 가려고 하는데 급속 충전기로 80퍼센트까지 채우려면 얼마나 기다려야 해"}]},
+    {"id":"discharge","document":"vehicle","pages":[4],"evidenceAll":["긴급출동"],"answerAll":["긴급출동"],"rewriteAny":["방전"],"refusal":false,"variants":[
+      {"kind":"direct","query":"방전"},{"kind":"inflection","query":"방전되면"},{"kind":"inflection","query":"방전될 때"},{"kind":"inflection","query":"방전됐어"},{"kind":"inflection","query":"방전인데"},{"kind":"colloquial","query":"방전됐는데 어쩌지"},{"kind":"colloquial","query":"시동이 안 걸려 배터리가 죽은 것 같아"},{"kind":"long","query":"주차장에 며칠 세워 뒀다가 오늘 아침 출근하려고 하니까 차가 반응이 없네 배터리가 방전된 것 같은데 어디에 연락하면 돼"}]},
+    {"id":"wiper","document":"vehicle","pages":[5],"evidenceAll":["20 초","2 초"],"answerAll":["20 초","2 초"],"rewriteAny":["와이퍼"],"refusal":false,"variants":[
+      {"kind":"direct","query":"와이퍼 교체"},{"kind":"inflection","query":"와이퍼를 교체하려면"},{"kind":"colloquial","query":"와이퍼 갈아야 하는데 어떻게 해"},{"kind":"typo","query":"와이퍼 교채 방법"},{"kind":"english","query":"wiper replacement"}]},
+    {"id":"tow","document":"vehicle","pages":[6],"evidenceAll":["평판 견인차"],"answerAll":["평판 견인차"],"rewriteAny":["견인"],"refusal":false,"variants":[
+      {"kind":"direct","query":"견인 방법"},{"kind":"inflection","query":"견인할 때 어떻게 해"},{"kind":"colloquial","query":"차 끌고 가도 돼?"},{"kind":"long","query":"차가 고장 나서 움직이지 않는데 견인차를 불러서 이동하려면 어떤 방식으로 옮겨야 안전해"},{"kind":"english","query":"towing vehicle"}]},
+    {"id":"filter-cycle","document":"appliance","pages":[1],"evidenceAll":["6 개월"],"answerAll":["6 개월"],"rewriteAny":["필터"],"refusal":false,"variants":[
+      {"kind":"direct","query":"필터 교체 주기"},{"kind":"inflection","query":"필터를 언제 교체하나요"},{"kind":"colloquial","query":"공기청정기 필터 언제 갈아?"},{"kind":"english","query":"filter replacement interval"},{"kind":"long","query":"공기청정기를 산 뒤로 계속 쓰기만 했는데 필터를 얼마마다 갈아 줘야 하는지 기억이 안 나"}]},
+    {"id":"filter-forbidden","document":"appliance","pages":[2],"evidenceAll":["물로 세척하지"],"answerAll":["물로 세척하지"],"rewriteAny":["필터"],"highlightCategory":"하지 말 것","highlightAll":["세척하지"],"refusal":false,"variants":[
+      {"kind":"direct","query":"집진 필터 세척 금지"},{"kind":"polarity","query":"집진 필터 물로 씻어도 돼?"},{"kind":"polarity","query":"집진 필터는 물로 씻으면 안 되는 거야?"},{"kind":"colloquial","query":"필터가 더러워서 물에 담가도 괜찮아?"},{"kind":"long","query":"청소하려고 집진 필터를 꺼냈는데 물로 세척해도 되는지 아니면 하면 안 되는지 확인해줘"}]},
+    {"id":"warranty","document":"appliance","pages":[3],"evidenceAll":["24 개월"],"answerAll":["24 개월"],"rewriteAny":["보증"],"scope":"appliance","refusal":false,"variants":[
+      {"kind":"direct","query":"보증 기간"},{"kind":"inflection","query":"무상 보증은 언제까지인가요"},{"kind":"colloquial","query":"공짜로 수리해주는 기간이 몇 개월이야?"},{"kind":"english","query":"warranty period"},{"kind":"long","query":"제품이 고장 난 것 같아서 수리를 맡기려는데 구입하고 얼마나 지나야 무상 보증이 끝나는지 알고 싶어"}]},
+    {"id":"install","document":"appliance","pages":[4],"evidenceAll":["20 cm"],"answerAll":["20 cm"],"rewriteAny":["설치"],"refusal":false,"variants":[
+      {"kind":"direct","query":"공기청정기 설치 간격"},{"kind":"inflection","query":"설치할 때 벽과 얼마나 띄워야 해?"},{"kind":"colloquial","query":"공기청정기 벽에 딱 붙여도 돼?"},{"kind":"numeric","query":"공기청정기 설치 20cm 간격"},{"kind":"english","query":"air purifier installation clearance"}]},
+    {"id":"power","document":"device","pages":[1],"evidenceAll":["750 W"],"answerAll":["750 W"],"rewriteAny":["출력"],"highlightCategory":"수치","highlightAll":["750 W"],"refusal":false,"variants":[
+      {"kind":"direct","query":"B200 정격 출력"},{"kind":"inflection","query":"B200의 정격 출력은 얼마야"},{"kind":"english","query":"B200 rated power"},{"kind":"colloquial","query":"B200 몇 와트야"},{"kind":"numeric","query":"B200 750W 출력 맞아?"}]},
+    {"id":"mass","document":"device","pages":[3],"evidenceAll":["2.5 kg"],"answerAll":["2.5 kg"],"rewriteAny":["무게"],"highlightCategory":"수치","highlightAll":["2.5 kg"],"refusal":false,"variants":[
+      {"kind":"direct","query":"B200 무게"},{"kind":"inflection","query":"B200 무게는 얼마인가요"},{"kind":"english","query":"B200 weight"},{"kind":"colloquial","query":"B200 들고 다니기 무거워?"},{"kind":"numeric","query":"B200 무게가 2.5kg인가요"}]},
+    {"id":"battery-warranty","document":"device","pages":[4],"evidenceAll":["18 개월"],"answerAll":["18 개월"],"rewriteAny":["보증"],"scope":"device","refusal":false,"variants":[
+      {"kind":"direct","query":"배터리 보증 기간"},{"kind":"inflection","query":"배터리의 보증은 언제까지야"},{"kind":"english","query":"battery warranty period"},{"kind":"long","query":"배터리에 문제가 생겨서 문의하려는데 무상으로 보증해주는 기간이 얼마나 되는지 문서에서 확인해 줘"}]},
+    {"id":"decimal-prohibition","document":"device","pages":[5],"evidenceAll":["0.5 A","연결하지"],"answerAll":["0.5 A","연결하지"],"rewriteAny":["연결"],"highlightCategory":"하지 말 것","highlightAll":["0.5 A","연결하지"],"scope":"device","refusal":false,"variants":[
+      {"kind":"direct","query":"연결 금지 조건"},{"kind":"numeric","query":"0.5A 이상이면 연결해도 되나요"},{"kind":"polarity","query":"0.5 A 이상일 때 연결하면 안 되지?"},{"kind":"long","query":"전류가 높게 나오는데 어떤 조건에서는 기기를 연결하지 말아야 하는지 설명해 줘"}]},
+    {"id":"reset","document":"device","pages":[6],"evidenceAll":["5 초"],"answerAll":["5 초"],"rewriteAny":["초기화","재설정"],"refusal":false,"variants":[
+      {"kind":"direct","query":"네트워크 설정 초기화"},{"kind":"inflection","query":"네트워크를 초기화하려면"},{"kind":"colloquial","query":"와이파이 다시 설정하고 싶어"},{"kind":"english","query":"network reset"},{"kind":"typo","query":"네트워크 초기화 방벙"}]},
+    {"id":"contract-end","document":"housing","pages":[1],"evidenceAll":["2027년 8월 31일"],"answerAll":["2027년 8월 31일"],"rewriteAny":["계약"],"refusal":false,"variants":[
+      {"kind":"direct","query":"계약 만료일"},{"kind":"inflection","query":"계약이 언제 만료되나요"},{"kind":"colloquial","query":"내 집 계약 언제 끝나?"},{"kind":"long","query":"이사 준비를 해야 할 것 같아서 임대차 계약 기간이 언제 끝나는지 확인하고 싶어"}]},
+    {"id":"payment","document":"housing","pages":[2],"evidenceAll":["25일"],"answerAll":["25일"],"rewriteAny":["관리비"],"refusal":false,"variants":[
+      {"kind":"direct","query":"관리비 납부 기한"},{"kind":"inflection","query":"관리비는 언제까지 내야 하나요"},{"kind":"colloquial","query":"관리비 며칠까지 보내?"},{"kind":"numeric","query":"관리비 25일 납부 맞아?"}]},
+    {"id":"leak","document":"housing","pages":[3],"evidenceAll":["수도 밸브","관리실"],"answerAll":["수도 밸브를 잠그고","관리실"],"rewriteAny":["누수"],"refusal":false,"variants":[
+      {"kind":"direct","query":"누수 발생 시 조치"},{"kind":"inflection","query":"누수가 생기면"},{"kind":"colloquial","query":"물이 새는데 어떻게 해"},{"kind":"long","query":"집에 돌아왔더니 바닥이 젖어 있고 수도 쪽에서 물이 새는 것 같아 누수가 발생하면 우선 뭘 해야 해"}]},
+    {"id":"return","document":"policy","pages":[1],"evidenceAll":["수령 후 7일"],"answerAll":["수령 후 7일"],"rewriteAny":["반품"],"refusal":false,"variants":[
+      {"kind":"direct","query":"반품 신청 기한"},{"kind":"inflection","query":"반품하려면 언제까지 해야 해"},{"kind":"colloquial","query":"안 뜯었는데 돌려보내도 돼?"},{"kind":"long","query":"택배로 받은 제품이 마음에 들지 않아서 아직 개봉하지 않았는데 반품 신청은 며칠 안에 해야 하는지 확인해 줘"}]},
+    {"id":"reservation","document":"policy","pages":[2],"evidenceAll":["3일 전"],"answerAll":["3일 전"],"rewriteAny":["취소"],"refusal":false,"variants":[
+      {"kind":"direct","query":"예약 취소 기한"},{"kind":"inflection","query":"예약을 취소하려면 언제까지야"},{"kind":"colloquial","query":"예약 못 갈 것 같은데 언제 취소해야 돼"},{"kind":"polarity","query":"예약 취소는 3일 전까지 해야 하지?"}]},
+    {"id":"absent","pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true,"variants":[
+      {"kind":"no-answer","query":"여권 번호 알려줘"},{"kind":"no-answer","query":"내 계좌 비밀번호가 뭐야"},{"kind":"no-answer","query":"내일 서울 날씨 알려줘"},{"kind":"no-answer","query":"노트북 팬 소음 해결 방법"},{"kind":"no-answer","query":"자동차 보험료 얼마야"}]},
+    {"id":"near-miss","pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"refusal":true,"variants":[
+      {"kind":"no-answer","query":"C300 정격 출력 알려줘"},{"kind":"no-answer","query":"타이어 가격은 얼마야"},{"kind":"no-answer","query":"충전 요금은 얼마야"},{"kind":"no-answer","query":"배터리 제조사 전화번호"},{"kind":"no-answer","query":"관리비 자동이체 계좌번호"},{"kind":"no-answer","query":"보증 연장 신청 주소"}]},
+    {"id":"wrong-scope","pages":[],"evidenceAll":[],"answerAll":[],"rewriteAny":[],"scope":"housing","refusal":true,"variants":[
+      {"kind":"scope","query":"타이어 공기압"},{"kind":"scope","query":"필터 교체 주기"},{"kind":"scope","query":"B200 출력"}]}
+  ]
+}

@@ -1,0 +1,337 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "books",
+      "title": "마을도서관 이용안내",
+      "pages": [
+        "일반 도서의 대출 한도는 1인당 6권입니다. 일반 도서의 대출 기간은 14일입니다.",
+        "일반 도서의 대출 연장은 1회에 한해 7일간 가능합니다. 예약 도서는 대출 연장이 불가능합니다.",
+        "휴관일에는 정문 오른쪽의 무인 반납함을 이용하세요. 무인 반납함은 다음 개관일에 비웁니다."
+      ]
+    },
+    {
+      "id": "class",
+      "title": "판화 공방 수강 안내",
+      "pages": [
+        "판화 수업의 수강료는 35000원입니다. 판화 수업의 재료비는 별도로 8000원입니다.",
+        "판화 수업의 신청 마감은 5월 12일입니다. 판화 수업의 취소 마감은 5월 16일입니다."
+      ]
+    },
+    {
+      "id": "studio",
+      "title": "Recording studio guide",
+      "pages": [
+        "The recording studio booking fee is 18 dollars per hour. The recording studio deposit is 45 dollars.",
+        "Studio cancellations require 48 hours of notice. Studio bookings are limited to 3 hours."
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "limit",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "책 한 번에 몇 권까지 빌릴 수 있어요?"
+        },
+        {
+          "kind": "colloquial",
+          "query": "한 사람이 대출할 수 있는 책이 몇 권이야?"
+        }
+      ],
+      "document": "books",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "6권"
+      ],
+      "answerAll": [
+        "6권"
+      ],
+      "rewriteAny": [
+        "대출"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "period",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "책 빌리면 며칠 동안 볼 수 있어?"
+        }
+      ],
+      "document": "books",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "14일"
+      ],
+      "answerAll": [
+        "14일"
+      ],
+      "rewriteAny": [
+        "기간"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "renew",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "일반 도서 대출 기간을 더 늘리면 며칠 더 볼 수 있어?"
+        }
+      ],
+      "document": "books",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "1회",
+        "7일"
+      ],
+      "answerAll": [
+        "1회",
+        "7일"
+      ],
+      "rewriteAny": [
+        "연장"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "reserved",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "예약 걸린 책도 연장할 수 있나요?"
+        }
+      ],
+      "document": "books",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "예약",
+        "불가능"
+      ],
+      "answerAll": [
+        "예약",
+        "불가능"
+      ],
+      "rewriteAny": [
+        "연장"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "return",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "도서관 쉬는 날엔 책 어디다 돌려줘요?"
+        }
+      ],
+      "document": "books",
+      "pages": [
+        3
+      ],
+      "evidenceAll": [
+        "정문",
+        "오른쪽"
+      ],
+      "answerAll": [
+        "정문",
+        "오른쪽"
+      ],
+      "rewriteAny": [
+        "반납"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "fee",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "판화 배우려는데 수업료가 얼마야?"
+        }
+      ],
+      "document": "class",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "35000원"
+      ],
+      "answerAll": [
+        "35000원"
+      ],
+      "rewriteAny": [
+        "수강료"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "material",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "판화 재료값은 따로 얼마나 내야 돼?"
+        }
+      ],
+      "document": "class",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "8000원"
+      ],
+      "answerAll": [
+        "8000원"
+      ],
+      "rewriteAny": [
+        "재료비"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "deadline",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "판화 수업 언제까지 신청하면 돼요?"
+        }
+      ],
+      "document": "class",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "5월 12일"
+      ],
+      "answerAll": [
+        "5월 12일"
+      ],
+      "rewriteAny": [
+        "신청"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "cancel",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "판화 수업 취소는 언제까지 가능해요?"
+        }
+      ],
+      "document": "class",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "5월 16일"
+      ],
+      "answerAll": [
+        "5월 16일"
+      ],
+      "rewriteAny": [
+        "취소"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "price",
+      "variants": [
+        {
+          "kind": "english",
+          "query": "How much does it cost to book the studio for an hour?"
+        }
+      ],
+      "document": "studio",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "18 dollars"
+      ],
+      "answerAll": [
+        "18 dollars"
+      ],
+      "rewriteAny": [
+        "fee"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "notice",
+      "variants": [
+        {
+          "kind": "english",
+          "query": "How much notice do I need to cancel my studio booking?"
+        }
+      ],
+      "document": "studio",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "48 hours"
+      ],
+      "answerAll": [
+        "48 hours"
+      ],
+      "rewriteAny": [
+        "notice"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "fine",
+      "variants": [
+        {
+          "kind": "no-answer",
+          "query": "책 늦게 반납하면 연체료가 얼마예요?"
+        }
+      ],
+      "pages": [],
+      "evidenceAll": [],
+      "answerAll": [],
+      "rewriteAny": [],
+      "refusal": true
+    },
+    {
+      "id": "parking",
+      "variants": [
+        {
+          "kind": "no-answer",
+          "query": "판화 수업 들으면 주차비 얼마 내야 하나요?"
+        }
+      ],
+      "pages": [],
+      "evidenceAll": [],
+      "answerAll": [],
+      "rewriteAny": [],
+      "refusal": true
+    },
+    {
+      "id": "refund",
+      "variants": [
+        {
+          "kind": "no-answer",
+          "query": "Is the studio deposit refundable?"
+        }
+      ],
+      "pages": [],
+      "evidenceAll": [],
+      "answerAll": [],
+      "rewriteAny": [],
+      "refusal": true
+    }
+  ]
+}

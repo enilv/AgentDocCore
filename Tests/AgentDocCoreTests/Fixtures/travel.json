@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "inn",
+      "title": "숲속 숙소 이용 규정",
+      "pages": [
+        "숙소 주차 요금은 하루 4000원입니다. 숙소 연체료는 하루 9000원입니다.",
+        "숙소 예약 취소는 도착 4일 전까지 가능합니다. 숙소 예약 변경은 도착 8일 전까지 가능합니다."
+      ]
+    },
+    {
+      "id": "park",
+      "title": "Nature park visitor information",
+      "pages": [
+        "The kayak deposit is refundable on return. The kayak rental fee is 21 dollars.",
+        "The tent deposit is 35 dollars. The tent rental fee is refundable before arrival."
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "parking",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "숙소에서 주차비 하루에 얼마 내요?"
+        }
+      ],
+      "document": "inn",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "4000원"
+      ],
+      "answerAll": [
+        "4000원"
+      ],
+      "rewriteAny": [
+        "주차비"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "change",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "숙소 예약 바꾸려면 며칠 전까지 말해야 해요?"
+        }
+      ],
+      "document": "inn",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "8일"
+      ],
+      "answerAll": [
+        "8일"
+      ],
+      "rewriteAny": [
+        "변경"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "cancel",
+      "variants": [
+        {
+          "kind": "colloquial",
+          "query": "숙소 예약 취소는 며칠 전까지 되나요?"
+        }
+      ],
+      "document": "inn",
+      "pages": [
+        2
+      ],
+      "evidenceAll": [
+        "4일"
+      ],
+      "answerAll": [
+        "4일"
+      ],
+      "rewriteAny": [
+        "취소"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "kayak",
+      "variants": [
+        {
+          "kind": "english",
+          "query": "Can I get my kayak deposit back?"
+        }
+      ],
+      "document": "park",
+      "pages": [
+        1
+      ],
+      "evidenceAll": [
+        "kayak deposit",
+        "refundable"
+      ],
+      "answerAll": [
+        "kayak deposit",
+        "refundable"
+      ],
+      "rewriteAny": [
+        "deposit"
+      ],
+      "refusal": false
+    },
+    {
+      "id": "tent",
+      "variants": [
+        {
+          "kind": "no-answer",
+          "query": "Is my tent deposit refundable?"
+        }
+      ],
+      "pages": [],
+      "evidenceAll": [],
+      "answerAll": [],
+      "rewriteAny": [],
+      "refusal": true
+    },
+    {
+      "id": "unknown",
+      "variants": [
+        {
+          "kind": "no-answer",
+          "query": "숙소 예약할 때 청소비는 얼마예요?"
+        }
+      ],
+      "pages": [],
+      "evidenceAll": [],
+      "answerAll": [],
+      "rewriteAny": [],
+      "refusal": true
+    }
+  ]
+}
