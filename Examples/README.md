@@ -9,7 +9,11 @@ answer with citations.
 
 1. Add AgentDocCore as a Swift Package dependency.
 2. Copy `QuickStart.swift` into your app target (iOS/macOS 26+).
-3. Call `runQuickStart(manualURL:)` with a PDF that has a text layer.
+3. Call `runQuickStart(manualURL:)` with a warranty PDF that has a text layer.
+   The demo asks about the warranty period. With an image-only scan, it
+   tells you to run OCR and retry with a selectable-text PDF instead of
+   suggesting different search terms. The demo removes its imported copy
+   at the end and leaves your input PDF in place.
 
 ## QuickStartApp — runnable SwiftUI example
 
