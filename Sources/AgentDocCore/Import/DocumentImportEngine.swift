@@ -1,7 +1,8 @@
 import Foundation
 import PDFKit
 
-nonisolated protocol ImportPublishing: Sendable {
+// Async requirements let conforming publishers retain their actor isolation.
+protocol ImportPublishing: Sendable {
     func publish(_ job: DocumentImportJob, store: ImportJobStore) async throws
     func index(_ job: DocumentImportJob, store: ImportJobStore) async throws
 }
