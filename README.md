@@ -80,6 +80,17 @@ The package-dependency, `importPDF(at:)`, and backend snippets are
 illustrative and are not compiled by that test. A runnable SwiftUI example app lives in
 [`Examples/QuickStartApp/`](Examples/README.md).
 
+On macOS 26 with Xcode 26, try the demo from this checkout:
+
+```sh
+swift run --package-path Examples/QuickStartApp AgentDocDemo
+```
+
+![Demo answer card showing a two-year warranty and the cited lines in the sample document](Examples/QuickStartApp/preview.png)
+
+The preview renders the demo's answer card from an actual query over the bundled synthetic sample. No model or API key is required.
+
+
 The default intelligence backend is rule-based and needs no model. Pass
 `FoundationModelsIntelligenceBackend()` to `AgentDocLibrary` to let Apple
 Intelligence rephrase an eligible, rule-selected statement on device.

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @State private var library = AgentDocLibrary()
     @State private var documents: [UserDocument] = []
-    @State private var question = "보증 기간은 몇 년인가요?"
+    @State private var question = DemoWarrantySample.question
     @State private var answer: GroundedAnswer?
     @State private var status = "문서를 가져오거나 샘플을 불러오세요."
     @State private var importing = false
@@ -48,15 +48,7 @@ struct ContentView: View {
                 }
                 if let answer {
                     Section("답변") {
-                        Text(answer.summary)
-                        ForEach(answer.snippets.filter { $0.sourceChunkID != nil }) { snippet in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(snippet.citation)
-                                    .font(.caption.bold())
-                                Text(snippet.body)
-                                    .font(.callout)
-                            }
-                        }
+                        DemoAnswerCard(answer: answer)
                     }
                 }
                 Section {
@@ -112,12 +104,7 @@ struct ContentView: View {
     private func importSample() async {
         do {
             try await library.importText(
-                title: "냉장고 보증서",
-                text: """
-                냉장고 보증 안내
-                이 제품의 보증 기간은 구매일로부터 2년입니다.
-                보증 기간 안에는 무상 수리를 받을 수 있습니다.
-                """
+                title: DemoWarrantySample.title, text: DemoWarrantySample.text
             )
             await refresh()
             status = "샘플을 불러왔습니다. 질문해 보세요."
@@ -174,5 +161,34 @@ struct ContentView: View {
 
     private func refresh() async {
         documents = await library.documents
+    }
+}
+
+enum DemoWarrantySample {
+    static let title = "냉장고 보증서"
+    static let question = "보증 기간은 몇 년인가요?"
+    static let text = """
+    냉장고 보증 안내
+    이 제품의 보증 기간은 구매일로부터 2년입니다.
+    보증 기간 안에는 무상 수리를 받을 수 있습니다.
+    """
+}
+
+struct DemoAnswerCard: View {
+    let answer: GroundedAnswer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(answer.summary).font(.headline)
+            ForEach(answer.snippets.filter { $0.sourceChunkID != nil }) { snippet in
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(snippet.citation, systemImage: "doc.text")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Text(snippet.body).font(.callout)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -97,8 +97,8 @@ PATTERNS="$PATTERNS|(api[_-]?key|secret|token|password)[[:space:]]*[:=][[:space:
 FORBIDDEN_NAMES='*.p8 *.p12 *.pem *.key *.mobileprovision *.provisionprofile .env .env.* *.storekit *.entitlements *.xcconfig exportoptions*.plist *secret* credentials* id_rsa*'
 
 # Binary files allowed by exact repo-relative path, one per line, each
-# known synthetic. Empty: fixtures are generated in code, not committed.
-BINARY_ALLOWLIST=''
+# known synthetic. The demo screenshot contains only the bundled fictional warranty.
+BINARY_ALLOWLIST='Examples/QuickStartApp/preview.png'
 
 fail=0
 
@@ -161,7 +161,7 @@ scan_content() {
     # unless allowlisted by exact path, and either way its printable
     # text is extracted and pattern-scanned: grep -I used to skip
     # such files silently.
-    if ! tr -d '\000' < "$1" | cmp -s - "$1"; then
+    if ! LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"; then
         allowed=0
         old_ifs=$IFS
         IFS='
@@ -173,7 +173,7 @@ scan_content() {
         if [ "$allowed" -eq 0 ]; then
             report "binary file must not be committed: $2 (generate fixtures in code, or allowlist the exact path in BINARY_ALLOWLIST with a reason)"
         fi
-        if ! tr -d '\000' < "$1" | LC_ALL=C tr -c '[:print:]\n\t' '\n' > "$EXTRACT"; then
+        if ! LC_ALL=C tr -d '\000' < "$1" | LC_ALL=C tr -c '[:print:]\n\t' '\n' > "$EXTRACT"; then
             report "cannot scan $2"
             return
         fi

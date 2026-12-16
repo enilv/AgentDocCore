@@ -33,7 +33,7 @@ build_example() {
     binary="$out/QuickStartApp-$sdk"
     xcrun --sdk "$sdk" swiftc -swift-version 6 -parse-as-library \
         -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" -target "$target" \
-        -I "$modules" Examples/QuickStartApp/*.swift Examples/QuickStart.swift \
+        -I "$modules" Examples/QuickStartApp/QuickStartApp.swift Examples/QuickStartApp/ContentView.swift Examples/QuickStart.swift \
         "$@" -o "$binary"
     xcrun vtool -show-build "$binary"
 }
