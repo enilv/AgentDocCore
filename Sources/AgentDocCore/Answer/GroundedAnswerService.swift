@@ -320,6 +320,23 @@ private struct EvidenceRequest {
 
     var requiresUniqueCondition: Bool { conditionalStem != nil }
 
+    /// A simple warranty question that names no document or product.
+    var asksUnscopedWarrantyPeriod: Bool {
+        Self.has(#"^보증\s*기간(?:은|이)?\s*(?:얼마|몇\s*(?:년|개월))인가요[?？]?$"#, in: query)
+    }
+
+    /// Compare only complete, unconditional warranty sentences, not
+    /// unrelated durations from another clause. Treat 2 years and 24 months
+    /// as the same term. Unsupported wording stays on the existing path.
+    func warrantyMonths(in statement: String) -> Int? {
+        let pattern = #"^(?:이\s+제품의\s+)?보증\s*기간(?:은|이)\s+(?:구매일(?:로부터|\s*기준)\s+)?[0-9]{1,4}\s*(?:년|개월)(?:입니다|이다)[.]?$"#
+        guard Self.has(pattern, in: statement),
+              let end = statement.range(of: #"[0-9]{1,4}\s*(?:년|개월)"#, options: .regularExpression) else { return nil }
+        let term = statement[end]
+        guard let count = Int(term.prefix(while: { $0.isASCII && $0.isNumber })) else { return nil }
+        return term.hasSuffix("년") ? count * 12 : count
+    }
+
     var requestsMultipleAttributes: Bool { facets.count > 1 }
 
     func statementScore(_ text: String) -> Int {
@@ -1041,6 +1058,20 @@ enum GroundedAnswerService {
         var iterator = candidates.makeIterator()
         guard let (selected, firstEvidence) = iterator.next() else {
             return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+        }
+        if request.asksUnscopedWarrantyPeriod, let months = request.warrantyMonths(in: firstEvidence) {
+            while let (other, statement) = iterator.next() {
+                guard other.chunk.documentID != selected.chunk.documentID,
+                      let otherMonths = request.warrantyMonths(in: statement),
+                      otherMonths != months else { continue }
+                return GroundedAnswer(
+                    state: .insufficientEvidence,
+                    title: "어떤 제품의 보증 기간인가요?",
+                    summary: "문서마다 보증 기간이 다릅니다. 문서 이름이나 제품명을 넣어 다시 질문해 주세요.",
+                    highlights: [], snippets: [], confidenceLabel: "대상 확인 필요", sourceCount: 0,
+                    footerNote: "보증 기간이 다른 문서 중 하나를 임의로 선택하지 않습니다."
+                )
+            }
         }
         if request.requiresUniqueCondition {
             while let (_, next) = iterator.next() {
