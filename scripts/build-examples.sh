@@ -6,6 +6,7 @@ out="$PWD/.build/AgentDocSimulator"
 arch=$(uname -m)
 swift build
 mac=$(swift build --show-bin-path)
+sh scripts/test-quick-start.sh "$mac"
 # Compile the actual Markdown block as an external client. Fail if the
 # heading or code fence changes instead of checking an empty sample.
 sample="$out/ReadmeQuickStart.swift"
