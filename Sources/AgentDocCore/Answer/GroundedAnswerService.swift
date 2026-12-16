@@ -337,6 +337,31 @@ private struct EvidenceRequest {
         return term.hasSuffix("년") ? count * 12 : count
     }
 
+    var asksUnqualifiedCancellationFee: Bool {
+        Self.has(#"^취소\s*수수료(?:는|가)?\s*얼마인가요[?？]?$"#, in: query)
+    }
+
+    /// Preserve two explicit, differing fees from one source for an
+    /// unqualified question. Similar but unsupported policies do not
+    /// enter this limited day-before/day-of rule.
+    static func cancellationFeeOptions(in statements: [String]) -> [String] {
+        var cases: [Bool: (amount: Int, statement: String)] = [:]
+        let pattern = #"(?<day>(?:출발\s+)?(?:하루\s*전|전날|당일))(?:에)?\s+취소(?:하면|\s*시),?\s*취소\s*수수료(?:는|가)\s*(?<fee>[0-9][0-9,]{0,11})\s*원(?:입니다|이다)[.]?$"#
+        guard let regex = try? NSRegularExpression(pattern: "^" + pattern) else { return [] }
+        for statement in statements {
+            guard let match = regex.firstMatch(in: statement, range: NSRange(statement.startIndex..., in: statement)),
+                  let day = Range(match.range(withName: "day"), in: statement),
+                  let fee = Range(match.range(withName: "fee"), in: statement),
+                  let amount = Int(statement[fee].filter { $0.isNumber }) else { continue }
+            let sameDay = statement[day].contains("당일")
+            // The rule cannot reconcile contradictory amounts for the same day.
+            if let previous = cases[sameDay], previous.amount != amount { return [] }
+            cases[sameDay] = (amount, statement)
+        }
+        guard let before = cases[false], let dayOf = cases[true], before.amount != dayOf.amount else { return [] }
+        return [before.statement, dayOf.statement]
+    }
+
     var requestsMultipleAttributes: Bool { facets.count > 1 }
 
     func statementScore(_ text: String) -> Int {
@@ -1078,6 +1103,19 @@ enum GroundedAnswerService {
                 guard next == firstEvidence else {
                     return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
                 }
+            }
+        }
+        if request.asksUnqualifiedCancellationFee {
+            let alternatives = EvidenceRequest.cancellationFeeOptions(in: evidenceSegments(from: selected.chunk.body))
+            if !alternatives.isEmpty {
+                return GroundedAnswer(
+                    state: .grounded,
+                    title: "취소 시점별 수수료",
+                    summary: "취소하는 시점에 따라 수수료가 다릅니다.\n\n" + alternatives.joined(separator: "\n"),
+                    highlights: alternatives.map { EvidenceHighlight(category: .condition, label: "원문·조건", text: $0) },
+                    snippets: snippets(from: [selected]), confidenceLabel: "원문 확인", sourceCount: 1,
+                    footerNote: "두 경우의 수수료를 문서에 적힌 조건과 함께 표시합니다."
+                )
             }
         }
         let topResults = [selected]
