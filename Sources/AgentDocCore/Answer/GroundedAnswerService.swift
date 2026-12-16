@@ -337,29 +337,50 @@ private struct EvidenceRequest {
         return term.hasSuffix("년") ? count * 12 : count
     }
 
-    var asksUnqualifiedCancellationFee: Bool {
-        Self.has(#"^취소\s*수수료(?:는|가)?\s*얼마인가요[?？]?$"#, in: query)
+    enum CancellationFeeScope {
+        case unqualified, before, sameDay
     }
 
-    /// Preserve two explicit, differing fees from one source for an
-    /// unqualified question. Similar but unsupported policies do not
-    /// enter this limited day-before/day-of rule.
-    static func cancellationFeeOptions(in statements: [String]) -> [String] {
+    enum CancellationFeeEvidence {
+        case notApplicable
+        case alternatives(String, String)
+        case conflicting
+    }
+
+    var cancellationFeeScope: CancellationFeeScope? {
+        let suffix = #"취소\s*수수료(?:는|가)?\s*얼마인가요[?？]?$"#
+        if Self.has("^" + suffix, in: query) { return .unqualified }
+        if Self.has(#"^(?:출발\s+)?당일\s+"# + suffix, in: query) { return .sameDay }
+        if Self.has(#"^(?:출발\s+)?(?:하루\s*전|전날)\s+"# + suffix, in: query) { return .before }
+        return nil
+    }
+
+    /// Preserve explicit fees from one source. Conflicts for the same
+    /// boundary must not fall through to an arbitrary first statement.
+    static func cancellationFeeEvidence(
+        in statements: [String], scope: CancellationFeeScope
+    ) -> CancellationFeeEvidence {
         var cases: [Bool: (amount: Int, statement: String)] = [:]
+        var conflicts: Set<Bool> = []
         let pattern = #"(?<day>(?:출발\s+)?(?:하루\s*전|전날|당일))(?:에)?\s+취소(?:하면|\s*시),?\s*취소\s*수수료(?:는|가)\s*(?<fee>[0-9][0-9,]{0,11})\s*원(?:입니다|이다)[.]?$"#
-        guard let regex = try? NSRegularExpression(pattern: "^" + pattern) else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: "^" + pattern) else { return .notApplicable }
         for statement in statements {
             guard let match = regex.firstMatch(in: statement, range: NSRange(statement.startIndex..., in: statement)),
                   let day = Range(match.range(withName: "day"), in: statement),
                   let fee = Range(match.range(withName: "fee"), in: statement),
                   let amount = Int(statement[fee].filter { $0.isNumber }) else { continue }
             let sameDay = statement[day].contains("당일")
-            // The rule cannot reconcile contradictory amounts for the same day.
-            if let previous = cases[sameDay], previous.amount != amount { return [] }
-            cases[sameDay] = (amount, statement)
+            if let previous = cases[sameDay], previous.amount != amount { conflicts.insert(sameDay) }
+            else if cases[sameDay] == nil { cases[sameDay] = (amount, statement) }
         }
-        guard let before = cases[false], let dayOf = cases[true], before.amount != dayOf.amount else { return [] }
-        return [before.statement, dayOf.statement]
+        switch scope {
+        case .before: return conflicts.contains(false) ? .conflicting : .notApplicable
+        case .sameDay: return conflicts.contains(true) ? .conflicting : .notApplicable
+        case .unqualified:
+            if !conflicts.isEmpty { return .conflicting }
+            guard let before = cases[false], let dayOf = cases[true], before.amount != dayOf.amount else { return .notApplicable }
+            return .alternatives(before.statement, dayOf.statement)
+        }
     }
 
     var requestsMultipleAttributes: Bool { facets.count > 1 }
@@ -1105,9 +1126,22 @@ enum GroundedAnswerService {
                 }
             }
         }
-        if request.asksUnqualifiedCancellationFee {
-            let alternatives = EvidenceRequest.cancellationFeeOptions(in: evidenceSegments(from: selected.chunk.body))
-            if !alternatives.isEmpty {
+        if let scope = request.cancellationFeeScope {
+            switch EvidenceRequest.cancellationFeeEvidence(
+                in: evidenceSegments(from: selected.chunk.body), scope: scope
+            ) {
+            case .notApplicable: break
+            case .conflicting:
+                return GroundedAnswer(
+                    state: .insufficientEvidence,
+                    title: "취소 수수료 조건을 확인해 주세요",
+                    summary: "문서에 같은 취소 시점의 수수료가 서로 다르게 적혀 있어 하나를 정할 수 없습니다.",
+                    highlights: [], snippets: snippets(from: [selected]),
+                    confidenceLabel: "원문 확인 필요", sourceCount: 1,
+                    footerNote: "참고 문단에서 적용되는 조건이나 정책을 확인해 주세요."
+                )
+            case let .alternatives(before, dayOf):
+                let alternatives = [before, dayOf]
                 return GroundedAnswer(
                     state: .grounded,
                     title: "취소 시점별 수수료",
