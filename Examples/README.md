@@ -24,7 +24,7 @@ evidence.
 From the repository root on macOS 26, with Xcode 26 selected:
 
 ```sh
-swift run --package-path Examples/QuickStartApp AgentDocDemo
+swift run --package-path Examples/QuickStartApp --scratch-path "$PWD/.build/demo" AgentDocDemo
 ```
 
 No project creation, API key, or personal document is required. For iOS,
@@ -33,7 +33,10 @@ copy only `QuickStartApp.swift` and `ContentView.swift` into the app target.
 
 1. Run. Tap "샘플 보증서 불러오기", then "근거와 함께 답하기".
    The sample answer should show two years and cite lines 1–3.
-2. Tap "삭제" and confirm to remove the imported copy and clear the
+2. Replace the question with `냉장고 출장비는 얼마예요?` and tap the
+   answer button again. The demo should report insufficient evidence,
+   with no document citation.
+3. Tap "삭제" and confirm to remove the imported copy and clear the
    answer. Use synthetic documents. This example keeps its catalog in
    memory, so remove imports before closing the app.
 

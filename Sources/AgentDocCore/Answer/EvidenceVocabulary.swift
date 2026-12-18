@@ -2,7 +2,12 @@ import Foundation
 
 /// Small groups of equivalent labels shared by admission and rephrasing.
 nonisolated enum EvidenceVocabulary {
-    static let feeNames = [
+    // Keep the service purpose when a user alternates between 비, 비용 and 요금.
+    static let serviceFees = ["출장", "배송", "설치", "수리", "점검", "방문", "배달", "운송", "철거", "교체"].map { purpose in
+        [purpose + "비", purpose + " 비용", purpose + " 요금", purpose + "요금"]
+    }
+
+    static let feeNames = serviceFees + [
         ["수업료", "수강료"], ["재료값", "재료비", "재료 값"], ["연체료", "연체 요금"],
         ["청소비", "청소 요금", "청소료"], ["주차비", "주차 요금", "주차요금", "주차료"]
     ]

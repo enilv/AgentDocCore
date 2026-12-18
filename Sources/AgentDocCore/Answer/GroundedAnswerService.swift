@@ -122,7 +122,7 @@ private struct EvidenceRequest {
         let fees = EvidenceVocabulary.feeNames.filter { Self.contains($0, inLowercased: attributeQuery) }
         if !fees.isEmpty {
             requested.removeAll { $0.queries.contains("요금") }
-            requested += fees.map { Facet(queries: $0, labels: $0, value: Self.money) }
+            requested += fees.map { Facet(queries: $0, labels: $0, value: Self.money + "|무료|면제") }
         }
         // A fee refund or another item's deposit is not evidence about this deposit.
         if Self.contains(["deposit"], inLowercased: attributeQuery),

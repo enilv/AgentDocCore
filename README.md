@@ -10,6 +10,26 @@ rephrase a selected passage on device.
 > require separate OCR. Search rules focus on Korean and English.
 > Always check the cited passage for important decisions.
 
+## Try it without an API key
+
+From a checkout on macOS 26 with Xcode 26 or later:
+
+```sh
+swift run --package-path Examples/QuickStartApp --scratch-path "$PWD/.build/demo" AgentDocDemo
+```
+
+Load the bundled sample warranty and ask the pre-filled question. The demo
+shows the two-year warranty with the document's lines 1–3 as evidence.
+Replace the question with `냉장고 출장비는 얼마예요?` (How much is the call-out
+fee?) and submit again. The sample does not state a fee, so the demo says
+it cannot answer and provides no document citation.
+
+![Actual SwiftUI demo results: two years with cited lines 1–3, and no citation for an unstated call-out fee](Examples/QuickStartApp/preview.png)
+
+The cards render real query results against the same synthetic sample. See
+[the demo walkthrough](Examples/README.md) for the Korean button labels
+and how to remove the sample.
+
 ## Quick start
 
 **1. Add the Swift package.** In Xcode, choose **File › Add Package
@@ -79,17 +99,6 @@ and document cleanup).
 The package-dependency, `importPDF(at:)`, and backend snippets are
 illustrative and are not compiled by that test. A runnable SwiftUI example app lives in
 [`Examples/QuickStartApp/`](Examples/README.md).
-
-On macOS 26 with Xcode 26, try the demo from this checkout:
-
-```sh
-swift run --package-path Examples/QuickStartApp AgentDocDemo
-```
-
-![Demo answer card showing a two-year warranty and the cited lines in the sample document](Examples/QuickStartApp/preview.png)
-
-The preview renders the demo's answer card from an actual query over the bundled synthetic sample. No model or API key is required.
-
 
 The default intelligence backend is rule-based and needs no model. Pass
 `FoundationModelsIntelligenceBackend()` to `AgentDocLibrary` to let Apple
