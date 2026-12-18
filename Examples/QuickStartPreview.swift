@@ -16,13 +16,21 @@ struct QuickStartPreview {
         let doc = try await library.importText(title: DemoWarrantySample.title, text: DemoWarrantySample.text)
         let answer = try await library.ask(DemoWarrantySample.question).answer
         guard answer.state == .grounded && answer.summary.contains("2년"),
-              answer.snippets.contains(where: { $0.sourceChunkID != nil }) else { throw CocoaError(.fileReadCorruptFile) }
+              answer.snippets.contains(where: {
+                  $0.sourceChunkID != nil && $0.citation.hasSuffix("줄 1–3") && $0.body.contains("2년")
+              }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let missingQuestion = "냉장고 출장비는 얼마예요?"
+        let refusal = try await library.ask(missingQuestion).answer
+        guard refusal.state == .insufficientEvidence && refusal.sourceCount == 0,
+              refusal.snippets.allSatisfy({ $0.sourceChunkID == nil }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let view = VStack(alignment: .leading, spacing: 18) {
             Text("AgentDocCore · 샘플 문서").font(.caption.weight(.semibold)).foregroundStyle(.indigo)
-            Text(DemoWarrantySample.question).font(.title2.bold())
-            DemoAnswerCard(answer: answer)
-                .padding(20)
-                .background(.white, in: RoundedRectangle(cornerRadius: 12))
+            comparisonCard(label: "근거 있는 답변", question: DemoWarrantySample.question, answer: answer)
+            comparisonCard(label: "근거 부족", question: missingQuestion, answer: refusal)
         }
         .padding(24)
         .frame(width: 540, alignment: .leading)
@@ -37,5 +45,15 @@ struct QuickStartPreview {
         }
         try await library.removeDocument(id: doc.id)
         try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]), options: .withoutOverwriting)
+    }
+
+    private static func comparisonCard(label: String, question: String, answer: GroundedAnswer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.caption.bold()).foregroundStyle(.indigo)
+            Text(question).font(.title3.bold())
+            DemoAnswerCard(answer: answer)
+        }
+        .padding(18)
+        .background(.white, in: RoundedRectangle(cornerRadius: 12))
     }
 }

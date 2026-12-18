@@ -74,6 +74,10 @@ enum QuestionIntentRewriteService {
         for (pattern, terms) in phraseRules where phraseText.range(of: pattern, options: .regularExpression) != nil {
             appendAll(terms, to: &primaryTerms)
         }
+        for aliases in EvidenceVocabulary.serviceFees where aliases.contains(where: phraseText.contains) {
+            appendUnique(aliases[0], to: &primaryTerms)
+            appendAll(aliases.dropFirst(), to: &expandedTerms)
+        }
         let numericTerms = numericAndUnitTerms(from: rawTokens.map { stripParticle($0) })
         for term in numericTerms {
             appendUnique(term, to: &primaryTerms)
