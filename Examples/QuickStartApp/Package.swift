@@ -11,6 +11,7 @@ let package = Package(
             name: "AgentDocDemo",
             dependencies: [.product(name: "AgentDocCore", package: "AgentDocCore")],
             path: ".",
+            exclude: ["preview.png"],
             sources: ["QuickStartApp.swift", "ContentView.swift"]
         )
     ]
