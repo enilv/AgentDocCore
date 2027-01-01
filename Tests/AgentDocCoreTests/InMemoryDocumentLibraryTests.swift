@@ -68,6 +68,20 @@ final class InMemoryDocumentLibraryTests: XCTestCase {
         }
     }
 
+    func testTableBudgetSkipsWholeOversizedEditionAndKeepsLaterSelection() async throws {
+        let index = SQLiteDocumentSearchIndex(databaseURL: try makeDirectory().appendingPathComponent("index.sqlite"))
+        let library = InMemoryDocumentLibrary(searchIndex: index)
+        let documents = (0..<3).map { _ in makeDocument(id: UUID(), title: "Ledger") }
+        for (doc, count) in zip(documents, [1, 2, 1]) {
+            let chunks = (0..<count).map { makeChunk(documentID: doc.id, title: doc.title, body: "Row \($0)") }
+            try await library.register(document: doc, chunks: chunks)
+        }
+        let selection = await library.indexedPDFTableSnapshot(documents.map(\.id), maximumChunks: 2)
+        XCTAssertTrue(selection.wasLimited)
+        XCTAssertEqual(selection.entries.map { $0.0.id }, [documents[0].id, documents[2].id])
+        XCTAssertEqual(selection.entries.map { $0.1.count }, [1, 1])
+    }
+
     func testFailedRegisterLeavesLibraryEmpty() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

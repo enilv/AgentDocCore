@@ -1,0 +1,24 @@
+[
+  {"language":"ko","files":[
+    {"name":"Kiln","pages":["F731 가마의 정격 출력은 820 W입니다.","F731 가마의 무게는 14 kg입니다."]},
+    {"name":"Lathe","pages":["F7310 선반의 무게는 38 kg입니다.","F7310 선반의 정격 출력은 970 W입니다."]}
+  ],"questions":[
+    {"query":"F731 가마 정격 출력이 얼마야?","gold":"Kiln:1"},
+    {"query":"F731 가마의 무게가 궁금해요.","gold":"Kiln:2"},
+    {"query":"F7310 선반은 무게가 얼마나 되나요?","gold":"Lathe:1"},
+    {"query":"F7310 선반의 정격 출력은 얼마인가요?","gold":"Lathe:2"},
+    {"query":"F731 가마의 전압은 몇 볼트인가요?"},
+    {"query":"F739 가마의 정격 출력은 얼마야?"}
+  ]},
+  {"language":"en","files":[
+    {"name":"Beacon","pages":["The weight of the V943 beacon is 12 kg.","The rated power of the V943 beacon is 360 W."]},
+    {"name":"Lantern","pages":["The rated power of the V9431 lantern is 175 W.","The weight of the V9431 lantern is 8 kg."]}
+  ],"questions":[
+    {"query":"What is the weight of the V943 beacon?","gold":"Beacon:1"},
+    {"query":"What is the rated power of V943?","gold":"Beacon:2"},
+    {"query":"Can you check the rated power of the V9431 lantern?","gold":"Lantern:1"},
+    {"query":"What's the weight of V9431?","gold":"Lantern:2"},
+    {"query":"What is the voltage of the V943 beacon?"},
+    {"query":"What is the rated power of the V945 lantern?"}
+  ]}
+]

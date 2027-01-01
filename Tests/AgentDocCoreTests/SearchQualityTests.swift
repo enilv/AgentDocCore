@@ -420,7 +420,7 @@ final class SearchQualityTests: XCTestCase {
         return true
     }
 
-    private nonisolated static func answerBody(_ answer: GroundedAnswer) -> String {
+    nonisolated static func answerBody(_ answer: GroundedAnswer) -> String {
         if answer.title == "관련 원문을 확인했습니다", answer.sourceCount == 1,
            let quote = answer.snippets.first?.body, answer.summary == "관련 원문입니다.\n\n" + quote {
             return quote

@@ -78,6 +78,12 @@ nonisolated enum DocumentImportService {
     }
 
     static func importPDF(from sourceURL: URL) throws -> ImportedDocumentPayload {
+        try importPDF(from: sourceURL, persistentID: nil)
+    }
+
+    static func importPDF(from sourceURL: URL, persistentID: UUID?,
+                          persistentStore: PersistentDocumentStore? = nil,
+                          onIncompleteCopy: () -> Void = {}) throws -> ImportedDocumentPayload {
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer {
             if didAccess {
@@ -89,10 +95,13 @@ nonisolated enum DocumentImportService {
             throw DocumentImportError.unsupportedPDF
         }
 
-        // Reject oversized input before copying or extracting anything.
-        // An unreadable size is not a pass: without it the documented
-        // byte limit cannot be enforced on this path.
-        guard let fileSize = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+        // PDFKit can read through a symbolic link, but copyItem copies the
+        // link itself. Reject it before parsing or reserving a private copy.
+        // Read fresh path attributes even when a caller reuses a URL.
+        guard sourceURL.isFileURL,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: sourceURL.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let fileSize = (attributes[.size] as? NSNumber)?.intValue else {
             throw DocumentImportError.inaccessibleFile
         }
         guard fileSize <= AgentDocLibraryLimits.maxPDFBytes else {
@@ -113,13 +122,25 @@ nonisolated enum DocumentImportService {
         }
 
         let destinationDirectory = try importedDocumentsDirectory()
-        let storedFilename = UUID().uuidString + ".pdf"
+        let storedFilename = persistentID.map { PersistentDocumentStore.filename($0, text: false) } ?? UUID().uuidString + ".pdf"
         let destinationURL = destinationDirectory.appendingPathComponent(storedFilename)
 
+        try persistentStore?.beginPDFCopy(storedFilename, source: sourceURL)
         do {
             try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
         } catch {
             throw DocumentImportError.copyFailed
+        }
+
+        // Only offer a retry after this import actually created the copy.
+        // Keep the original extraction error (including cancellation).
+        func rollbackCopy() {
+            if let persistentStore {
+                do { try persistentStore.discardIncompleteCopy(storedFilename) }
+                catch { onIncompleteCopy() }
+            } else {
+                try? FileManager.default.removeItem(at: destinationURL)
+            }
         }
 
         // The source can grow between the size check and the copy;
@@ -127,7 +148,7 @@ nonisolated enum DocumentImportService {
         // that must satisfy the limit.
         let copiedSize = (try? destinationURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
         guard let copiedSize, copiedSize <= AgentDocLibraryLimits.maxPDFBytes else {
-            try? FileManager.default.removeItem(at: destinationURL)
+            rollbackCopy()
             throw DocumentImportError.fileTooLarge
         }
 
@@ -146,28 +167,17 @@ nonisolated enum DocumentImportService {
         } catch {
             // A copy that cannot be read back must not stay behind
             // as an original no document references.
-            try? FileManager.default.removeItem(at: destinationURL)
+            rollbackCopy()
             throw error
         }
     }
 
-    static func reprocessStoredPDF(named storedFilename: String, title: String) throws -> ImportedDocumentPayload {
-        let sourceURL = try storedDocumentURL(named: storedFilename)
-
-        // Stored files are read back long after import; enforce the
-        // same byte limit here as at import, before PDFKit parses.
-        guard let fileSize = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
-            throw DocumentImportError.inaccessibleFile
-        }
-        guard fileSize <= AgentDocLibraryLimits.maxPDFBytes else {
-            throw DocumentImportError.fileTooLarge
-        }
-
-        return try payload(
-            fromStoredCopyAt: sourceURL,
-            title: title,
-            storedFilename: storedFilename
-        )
+    // Re-extract from the exact snapshot the persistent store checked.
+    // Reopening the path here could parse a different revision.
+    static func reprocessStoredPDF(bytes: Data, storedFilename: String, title: String) throws -> ImportedDocumentPayload {
+        try Task.checkCancellation()
+        guard bytes.count <= AgentDocLibraryLimits.maxPDFBytes else { throw DocumentImportError.fileTooLarge }
+        return try payload(document: PDFDocument(data: bytes), title: title, storedFilename: storedFilename)
     }
 
     /// Loads a stored PDF copy and builds its payload, applying the
@@ -181,7 +191,11 @@ nonisolated enum DocumentImportService {
         title: String,
         storedFilename: String
     ) throws -> ImportedDocumentPayload {
-        guard let document = PDFDocument(url: url) else {
+        try payload(document: PDFDocument(url: url), title: title, storedFilename: storedFilename)
+    }
+
+    private static func payload(document: PDFDocument?, title: String, storedFilename: String) throws -> ImportedDocumentPayload {
+        guard let document else {
             throw DocumentImportError.invalidPDF
         }
         guard !document.isLocked else {
@@ -193,7 +207,7 @@ nonisolated enum DocumentImportService {
         guard document.pageCount <= AgentDocLibraryLimits.maxPDFPages else {
             throw DocumentImportError.tooManyPages
         }
-        return buildPayload(from: document, title: title, storedFilename: storedFilename)
+        return try buildPayload(from: document, title: title, storedFilename: storedFilename)
     }
 
     static func removeStoredFile(named storedFilename: String) {
@@ -295,6 +309,12 @@ nonisolated enum DocumentImportService {
                 withIntermediateDirectories: true,
                 attributes: nil
             )
+            // Checking a child's resolved parent against the resolved storage
+            // root alone would also authorize a redirected root on deletion.
+            let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw DocumentImportError.cannotPrepareStorage
+            }
         } catch {
             throw DocumentImportError.cannotPrepareStorage
         }
@@ -377,17 +397,18 @@ nonisolated enum DocumentImportService {
         from document: PDFDocument,
         title rawTitle: String,
         storedFilename: String
-    ) -> ImportedDocumentPayload {
+    ) throws -> ImportedDocumentPayload {
         let title = normalizedDocumentTitle(rawTitle)
         let pageCount = max(document.pageCount, 1)
-        let inspection = inspectSearchableText(in: document)
+        let inspection = try inspectSearchableText(in: document)
         let category = AgentDocDocumentCategory.inferred(from: title)
-        let chunks = inspection.hasSearchableText ? extractChunks(from: document, documentTitle: title) : []
+        let chunks = inspection.hasSearchableText ? try extractChunks(from: document, documentTitle: title) : []
         let processingState: DocumentProcessingState = chunks.isEmpty ? .reviewNeeded : .ready
         let note = note(
             pageCount: pageCount,
             inspection: inspection,
             chunkCount: chunks.count,
+            indexedPageCount: Set(chunks.map(\.pageNumber)).count,
             processingState: processingState
         )
 
@@ -403,12 +424,13 @@ nonisolated enum DocumentImportService {
         )
     }
 
-    private static func inspectSearchableText(in document: PDFDocument) -> PDFTextInspection {
+    private static func inspectSearchableText(in document: PDFDocument) throws -> PDFTextInspection {
         let indexes = inspectionPageIndexes(pageCount: document.pageCount)
         var pagesWithText = 0
         var longestTextLength = 0
 
         for index in indexes {
+            try Task.checkCancellation()
             guard let page = document.page(at: index) else {
                 continue
             }
@@ -455,15 +477,22 @@ nonisolated enum DocumentImportService {
         pageCount: Int,
         inspection: PDFTextInspection,
         chunkCount: Int,
+        indexedPageCount: Int,
         processingState: DocumentProcessingState
     ) -> String {
         switch processingState {
         case .ready:
-            if chunkCount >= maxChunkCount {
-                return "\(pageCount)페이지 PDF에서 선택 가능한 텍스트를 확인했고 최대 \(chunkCount)개 청크까지 구조화했습니다. 큰 문서는 품질 리포트에서 검색 범위를 확인하세요."
+            // Report actual indexed coverage, not the text-layer sampling
+            // result. A scanned page or one beyond the chunk cap cannot be
+            // found through search even when other pages are ready.
+            var summary = "\(indexedPageCount)/\(pageCount)페이지의 텍스트를 \(chunkCount)개 청크로 구조화했습니다."
+            if indexedPageCount < pageCount {
+                summary += " 나머지 페이지는 검색되지 않습니다. 원본에서 확인하세요."
             }
-
-            return "\(pageCount)페이지 PDF에서 선택 가능한 텍스트를 확인했고 \(chunkCount)개 청크로 구조화했습니다."
+            if chunkCount >= maxChunkCount {
+                summary += " 청크 한도에 도달해 일부 텍스트가 빠졌을 수 있습니다."
+            }
+            return summary
         case .reviewNeeded:
             if inspection.hasSearchableText {
                 return "텍스트가 일부 감지됐지만 검색 가능한 문단을 만들지 못했습니다. 문서 상세에서 검토가 필요합니다."
@@ -478,10 +507,11 @@ nonisolated enum DocumentImportService {
     private static func extractChunks(
         from document: PDFDocument,
         documentTitle: String
-    ) -> [ImportedDocumentChunkPayload] {
+    ) throws -> [ImportedDocumentChunkPayload] {
         var chunks: [ImportedDocumentChunkPayload] = []
 
         for pageIndex in 0..<document.pageCount {
+            try Task.checkCancellation()
             guard chunks.count < maxChunkCount else {
                 break
             }

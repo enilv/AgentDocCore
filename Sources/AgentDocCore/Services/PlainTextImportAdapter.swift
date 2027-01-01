@@ -127,7 +127,11 @@ nonisolated enum PlainTextImportAdapter {
                 hasTextualContent = line.unicodeScalars.contains { scalar in
                     switch scalar.properties.generalCategory {
                     case .control, .format, .spaceSeparator, .lineSeparator, .paragraphSeparator: false
-                    default: !scalar.properties.isDefaultIgnorableCodePoint
+                    // A decoder replacement or an embedded-object placeholder
+                    // is not evidence that any source text survived extraction.
+                    // Never strip either from an otherwise readable passage.
+                    default: scalar != "\u{FFFD}" && scalar != "\u{FFFC}"
+                        && !scalar.properties.isDefaultIgnorableCodePoint
                     }
                 }
             }

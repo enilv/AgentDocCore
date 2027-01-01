@@ -9,6 +9,12 @@ struct QuickStartApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                #if os(macOS)
+                .frame(minWidth: 430, minHeight: 430)
+                #endif
         }
+        #if os(macOS)
+        .defaultSize(width: 580, height: 700)
+        #endif
     }
 }

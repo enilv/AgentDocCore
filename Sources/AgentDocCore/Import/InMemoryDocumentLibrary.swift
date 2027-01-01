@@ -12,6 +12,7 @@ actor InMemoryDocumentLibrary: ImportPublishing {
     private(set) var documentsByID: [UUID: UserDocument] = [:]
     private(set) var chunksByDocumentID: [UUID: [DocumentChunk]] = [:]
     private(set) var candidatesByDocumentID: [UUID: [ExpressionCandidate]] = [:]
+    private var aliasPublications: [UUID: IndexedAliasPublication] = [:]
     /// Publications that have been validated but not yet indexed.
     /// They stay invisible (the previous version, if any, remains the
     /// library's document) until `index` commits them together with
@@ -37,8 +38,53 @@ actor InMemoryDocumentLibrary: ImportPublishing {
     }
 
     // One actor read keeps documents, candidates and source rows consistent.
-    func questionSnapshot() -> (chunks: [DocumentChunk], candidates: [ExpressionCandidate], count: Int) {
-        (allChunks, allCandidates, documentsByID.count)
+    func questionSnapshot() -> (chunks: [DocumentChunk], candidates: [ExpressionCandidate],
+                                documents: [UserDocument], aliases: [UUID: IndexedAliasPublication]) {
+        (allChunks, allCandidates, Array(documentsByID.values), aliasPublications)
+    }
+
+    /// One document's current candidate location; no enumeration of unrelated
+    /// library data when the user explicitly opens a search result.
+    func relatedCandidateSnapshot(_ hit: DocumentChunk) -> (UserDocument, DocumentChunk)? {
+        guard let document = documentsByID[hit.documentID],
+              let chunk = chunksByDocumentID[hit.documentID]?.first(where: { $0.id == hit.id }),
+              chunk.documentID == hit.documentID, chunk.pageNumber == hit.pageNumber,
+              chunk.sourceLineRange == hit.sourceLineRange, chunk.body.utf8.elementsEqual(hit.body.utf8),
+              document.isPlainText == chunk.isTextSource else { return nil }
+        return (document, chunk)
+    }
+
+    func verifyCurrentAlias(_ candidate: IndexedAliasCandidate) -> VerifiedIndexedAliasCandidate? {
+        guard let current = aliasPublications[candidate.lookup.receipt.documentID],
+              current.generation == candidate.publicationID,
+              current.catalog.receipt == candidate.lookup.receipt,
+              current.original(for: candidate.source) != nil,
+              let proof = searchIndex.indexedAlias(candidate.lookup) else { return nil }
+        return VerifiedIndexedAliasCandidate(candidate: candidate, verified: proof)
+    }
+
+    /// Only explicitly selected PDF IDs, never a scan of other libraries.
+    /// Keep each PDF whole. A stale selection or a document that exceeds
+    /// the remaining budget must not discard other selected sources.
+    func indexedPDFTableSnapshot(_ ids: [UUID], maximumChunks: Int)
+        -> (entries: [(UserDocument, [DocumentChunk])], wasLimited: Bool) {
+        var remaining = maximumChunks
+        var selected: [(UserDocument, [DocumentChunk])] = []
+        var limited = false
+        for id in ids {
+            guard let document = documentsByID[id] else {
+                limited = true
+                continue
+            }
+            guard !document.isPlainText, document.hasSearchableText else { continue }
+            guard let chunks = chunksByDocumentID[id], !chunks.isEmpty, chunks.count <= remaining else {
+                limited = true
+                continue
+            }
+            remaining -= chunks.count
+            selected.append((document, chunks))
+        }
+        return (selected, limited)
     }
 
     /// Directly registers an imported payload (used by the public facade).
@@ -47,6 +93,10 @@ actor InMemoryDocumentLibrary: ImportPublishing {
         document: UserDocument,
         chunks: [DocumentChunk]
     ) throws -> UserDocument {
+        try register(document: document, chunks: chunks, store: nil)
+    }
+
+    func register(document: UserDocument, chunks: [DocumentChunk], store: PersistentDocumentStore?) throws -> UserDocument {
         let candidates = Self.makeCandidates(
             documentID: document.id, title: document.title, chunks: chunks
         )
@@ -56,7 +106,20 @@ actor InMemoryDocumentLibrary: ImportPublishing {
         // document whose chunks were never indexed. The dictionary
         // writes below cannot throw, and this actor method never
         // suspends, so memory and index change together.
-        try searchIndex.replaceDocument(id: document.id, chunks: chunks)
+        // Invalid copies must never depend on a second DELETE transaction:
+        // that cleanup can fail independently and leave the rejected text in FTS.
+        let record = try store?.prepare(document, chunks: chunks)
+        let catalog = try searchIndex.replaceDocument(id: document.id, chunks: chunks) {
+            if let store, let record { try store.validateForIndex(record) }
+        }
+        // Only publish the durable record once SQLite has committed.
+        do {
+            if let store, let record { try store.publish(record) }
+        } catch {
+            try? searchIndex.removeDocument(id: document.id)
+            throw error
+        }
+        aliasPublications[document.id] = IndexedAliasPublication(catalog: catalog, chunks: chunks)
         documentsByID[document.id] = document
         chunksByDocumentID[document.id] = chunks
         candidatesByDocumentID[document.id] = candidates
@@ -69,7 +132,8 @@ actor InMemoryDocumentLibrary: ImportPublishing {
         // Index first, as in register: a failed FTS delete leaves the
         // document in the library so removal can be retried, instead
         // of dropping it from memory while its index rows remain.
-        try searchIndex.removeDocument(id: id)
+        try searchIndex.removeDocument(id: id, expectedChunks: chunksByDocumentID[id] ?? [])
+        aliasPublications[id] = nil
         documentsByID[id] = nil
         chunksByDocumentID[id] = nil
         candidatesByDocumentID[id] = nil
@@ -77,8 +141,33 @@ actor InMemoryDocumentLibrary: ImportPublishing {
         return filename
     }
 
+    /// Restore into a fresh library. No intermediate document set may be
+    /// committed if a later FTS row, receipt or alias write fails.
+    func restoreValidated(_ entries: [(UserDocument, [DocumentChunk])],
+                          beforeCommit: @Sendable () throws -> Void) throws {
+        guard documentsByID.isEmpty, pendingByDocumentID.isEmpty else {
+            throw AgentDocPersistenceError.unsafeStorage
+        }
+        var candidates = [UUID: [ExpressionCandidate]]()
+        for (document, chunks) in entries {
+            try Task.checkCancellation()
+            guard candidates[document.id] == nil, chunks.allSatisfy({ $0.documentID == document.id })
+            else { throw AgentDocPersistenceError.damagedRecord }
+            candidates[document.id] = Self.makeCandidates(documentID: document.id, title: document.title, chunks: chunks)
+        }
+        let catalogs = try searchIndex.rebuildCatalogs(with: entries.flatMap { $0.1 }, beforeCommit: beforeCommit)
+        // No throwing operations or actor hops after the SQLite commit.
+        candidatesByDocumentID = candidates
+        for (document, chunks) in entries {
+            documentsByID[document.id] = document
+            chunksByDocumentID[document.id] = chunks
+            aliasPublications[document.id] = IndexedAliasPublication(catalog: catalogs[document.id], chunks: chunks)
+        }
+    }
+
     func rebuildIndex() throws {
         try searchIndex.rebuild(with: allChunks)
+        aliasPublications = aliasPublications.mapValues { $0.renewed() }
     }
 
     // MARK: - ImportPublishing
@@ -169,7 +258,8 @@ actor InMemoryDocumentLibrary: ImportPublishing {
         document.processingStateRaw = job.chunkCount == 0
             ? DocumentProcessingState.reviewNeeded.rawValue
             : DocumentProcessingState.ready.rawValue
-        try searchIndex.replaceDocument(id: documentID, chunks: chunks)
+        let catalog = try searchIndex.replaceDocument(id: documentID, chunks: chunks)
+        aliasPublications[documentID] = IndexedAliasPublication(catalog: catalog, chunks: chunks)
         documentsByID[documentID] = document
         chunksByDocumentID[documentID] = chunks
         candidatesByDocumentID[documentID] = candidates

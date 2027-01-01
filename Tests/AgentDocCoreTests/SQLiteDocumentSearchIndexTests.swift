@@ -135,6 +135,26 @@ final class SQLiteDocumentSearchIndexTests: XCTestCase {
         XCTAssertEqual(results.first?.sourceLabel, "SQLite FTS")
     }
 
+    @MainActor
+    func testPrecommitFailureRestoresPreviousRows() throws {
+        let (index, _) = try makeIndex()
+        let id = UUID()
+        let previous = makeChunk(documentID: id, body: "Published warranty")
+        let proposed = makeChunk(documentID: id, body: "Rejected replacement")
+        try index.replaceDocument(id: id, chunks: [previous])
+        XCTAssertThrowsError(try index.replaceDocument(id: id, chunks: [proposed]) {
+            throw AgentDocPersistenceError.originalMismatch
+        }) { error in
+            guard case AgentDocPersistenceError.originalMismatch = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        let results = index.search(query: "warranty", in: [previous])
+        XCTAssertEqual(results.first?.sourceLabel, "SQLite FTS")
+        XCTAssertEqual(results.first?.chunk.id, previous.id)
+        XCTAssertEqual(index.status().indexedChunkCount, 1)
+    }
+
     func testReplaceDocumentRejectsDuplicateChunkIDs() throws {
         let (index, directory) = try makeIndex()
         defer { try? FileManager.default.removeItem(at: directory) }

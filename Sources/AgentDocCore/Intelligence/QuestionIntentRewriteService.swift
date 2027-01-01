@@ -90,7 +90,10 @@ enum QuestionIntentRewriteService {
         let hasBattery = containsAny(["배터리", "전원", "battery"], in: primaryTerms)
         let hasWheel = containsAny(["바퀴", "타이어", "휠", "공기압", "tpms", "psi", "kpa", "인치", "inch"], in: primaryTerms)
         let hasWarranty = containsAny(["보증", "무상", "warranty"], in: primaryTerms)
-        let hasFilter = containsAny(["필터", "교체", "청소", "filter"], in: primaryTerms)
+        let coverageComponent = ScopedCoverageIntervalEvidence.requestedComponent(in: focus.request)
+        let hasFilter = coverageComponent.map { $0 == "filter" }
+            ?? containsAny(["필터", "교체", "청소", "filter"], in: primaryTerms)
+        if let coverageComponent { appendUnique(coverageComponent, to: &requiredTerms) }
         let hasInstall = containsAny(["설치", "장착", "연결", "주의", "경고"], in: primaryTerms)
         let hasPowerSpecification = containsAny(
             ["정격", "출력", "power", "rated"],
@@ -270,7 +273,7 @@ enum QuestionIntentRewriteService {
         (#"시동이?\s*안\s*걸|배터리.{0,8}(죽|나갔)"#, ["방전"]),
         (#"물이?\s*새"#, ["누수"]),
         (#"차.{0,6}끌고\s*가"#, ["견인"]),
-        (#"공짜로\s*수리"#, ["보증"]),
+        (EvidenceVocabulary.freeRepair, ["보증", "수리", "무상"]),
         (#"언제.{0,8}끝|언제.{0,8}만료"#, ["만료일"]),
         (#"물.{0,8}(씻|담가|담그)"#, ["세척"]),
         (#"다시\s*설정"#, ["초기화"]),

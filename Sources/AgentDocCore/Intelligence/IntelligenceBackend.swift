@@ -92,8 +92,59 @@ public struct RuleBasedIntelligenceBackend: IntelligenceBackend {
         documentCount: Int,
         sourceChunks: [DocumentChunk]
     ) async -> GroundedAnswer {
+        answerFromVerifiedSnapshot(query: query, rewrite: rewrite, results: results,
+                                   documentCount: documentCount, sourceChunks: sourceChunks, alias: nil)
+    }
+
+    func answerFromVerifiedSnapshot(query: String, rewrite: QueryRewritePreview,
+                                    results: [DocumentSearchResult], documentCount: Int,
+                                    sourceChunks: [DocumentChunk], alias: VerifiedIndexedAliasCandidate?,
+                                    verifiedOnly: Bool = false) -> GroundedAnswer {
+        let requestQuery = rewrite.originalQuery == query ? rewrite.requestQuery : query
+        if let sectionMeasurement = SectionThicknessEvidence(query) {
+            return sectionMeasurement.answer(from: results, originals: sourceChunks)
+        }
+        if let methodUnit = MethodUnitEvidence(query) {
+            return methodUnit.answer(from: results, originals: sourceChunks)
+        }
+        if let aggregate = NamedAggregateProof(query) {
+            return aggregate.answer(from: results, originals: sourceChunks)
+        }
+        if let assertion = StatisticalAssertionEvidence(query) {
+            return assertion.answer(from: results, originals: sourceChunks)
+        }
+        if let diameter = ExplicitDiameterEvidence(query) {
+            return diameter.answer(from: results, sourceChunks: sourceChunks)
+        }
+        if let formatField = TwoFormatFieldEvidence(requestQuery) {
+            return formatField.answer(from: results)
+        }
+        if let attribution = ExplicitTechnicalAttributionEvidence(requestQuery) {
+            return attribution.answer(from: results, sourceChunks: sourceChunks)
+        }
+        if let reopened = CompletedReopeningDateEvidence(requestQuery) {
+            return reopened.answer(from: results)
+        }
+        if let rankedAttendance = RankedAttendanceTableEvidence(requestQuery) {
+            return rankedAttendance.answer(from: results)
+        }
+        if let tableEvidence = ScopedTableQuantityEvidence.answer(query: requestQuery, results: results, sourceChunks: sourceChunks) {
+            return tableEvidence
+        }
+        if let publicationEvidence = ScopedPublicationCountEvidence.answer(query: requestQuery, results: results, sourceChunks: sourceChunks) {
+            return publicationEvidence
+        }
+        if let namedValues = TwoNamedValuesEvidence.answer(query: requestQuery, results: results, sourceChunks: sourceChunks) {
+            return namedValues
+        }
+        if let table = YearSeriesTableEvidence(requestQuery) {
+            return table.answer(from: results, sourceChunks: sourceChunks)
+        }
+        if let measurement = ScopedTechnicalScalarEvidence(requestQuery) {
+            return measurement.answer(from: results, originals: sourceChunks)
+        }
         let exactEvidence = ExactEvidenceDelivery.prepare(
-            query: rewrite.originalQuery == query ? rewrite.requestQuery : query,
+            query: requestQuery,
             results: results,
             sourceChunks: sourceChunks
         )
@@ -102,7 +153,7 @@ public struct RuleBasedIntelligenceBackend: IntelligenceBackend {
             rewrite: rewrite,
             results: results,
             documentCount: documentCount,
-            exactEvidence: exactEvidence
+            exactEvidence: exactEvidence, sourceChunks: sourceChunks, verifiedIndexedAlias: alias, verifiedOnly: verifiedOnly
         )
     }
 }
@@ -360,7 +411,7 @@ nonisolated struct AdmittedRephrasing {
     }
 
     private static func requiresVerbatim(_ text: String) -> Bool {
-        text.range(of: #"불가능|불가|금지|않|한해|한하여|한정|안\s*됩|안\s*되|없|못|하지\s*마|경우|때는|조건|제외|미만|이상|이하|초과|\b(?:not|no|cannot|non[- ]?refundable|never|unless|only|except|must|if)\b"#,
+        text.range(of: #"보증\s*기간\s*(?:안에|내)|불가능|불가|금지|않|한해|한하여|한정|안\s*됩|안\s*되|없|못|하지\s*마|경우|때는|조건|제외|미만|이상|이하|초과|\b(?:not|no|cannot|non[- ]?refundable|never|unless|only|except|must|if)\b"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
@@ -422,26 +473,47 @@ public struct FoundationModelsIntelligenceBackend: IntelligenceBackend {
             query: query, rewrite: rewrite, results: results,
             documentCount: documentCount, sourceChunks: sourceChunks
         )
-        guard let input = AdmittedRephrasing(admitted), await isAvailable else {
-            return admitted
+        return await Self.rephraseAdmitted(
+            admitted,
+            available: { await isAvailable },
+            response: { input in
+                let session = LanguageModelSession(instructions: input.instructions)
+                return try await session.respond(to: input.statement).content
+            }
+        )
+    }
+
+    static func rephraseAdmitted(
+        _ admitted: GroundedAnswer,
+        available: () async -> Bool,
+        response: (AdmittedRephrasing) async throws -> String
+    ) async -> GroundedAnswer {
+        var fallback = admitted
+        guard let input = AdmittedRephrasing(admitted) else {
+            fallback.summaryPath = .evidenceNotEligible
+            return fallback
+        }
+        guard await available() else {
+            fallback.summaryPath = .modelUnavailable
+            return fallback
         }
         do {
-            let session = LanguageModelSession(instructions: input.instructions)
-            let response = try await session.respond(to: input.statement)
-            guard let summary = input.validate(response.content) else { return admitted }
-            return GroundedAnswer(
-                state: admitted.state,
-                title: admitted.title,
-                summary: summary,
-                highlights: admitted.highlights,
-                snippets: admitted.snippets,
-                confidenceLabel: admitted.confidenceLabel,
-                sourceCount: admitted.sourceCount,
-                footerNote: admitted.footerNote
-            )
-        } catch {
-            return admitted
-        }
+            if let summary = input.validate(try await response(input)) {
+                return GroundedAnswer(
+                    state: admitted.state,
+                    title: admitted.title,
+                    summary: summary,
+                    highlights: admitted.highlights,
+                    snippets: admitted.snippets,
+                    confidenceLabel: admitted.confidenceLabel,
+                    sourceCount: admitted.sourceCount,
+                    footerNote: admitted.footerNote,
+                    summaryPath: .appleOnDevice
+                )
+            }
+        } catch { /* Keep the rules answer when the model call fails. */ }
+        fallback.summaryPath = .modelOutputNotUsed
+        return fallback
     }
 
     public func answerSummaryStream(
