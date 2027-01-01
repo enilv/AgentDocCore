@@ -66,6 +66,783 @@ private struct ExplicitWidthRequest {
     }
 }
 
+/// Narrow fallback proof for explicit English answer shapes: a named
+/// attribution, a share of a named whole, or a duration in a specified unit.
+private enum ExplicitFallbackProof {
+    case authorship(String)
+    case percentage(whole: String, contributor: String)
+    case duration(subject: String, unit: String)
+    case labeledScalar(patterns: [String])
+    case approvedDate(patterns: [String])
+
+    init?(_ query: String) {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let title = Self.groups(#"^who\s+(?:wrote|authored)\b.*?\btitled\s+(.+?)(?:\s+in\s+(?:this|the|that)\s+(?:pdf|document|file|report))?\s*[?]?$"#, text).first,
+           let title = Self.subject(title) {
+            self = .authorship(title)
+            return
+        }
+        let share = Self.groups(#"^(?:what|which)\s+(?:percentage|percent)\s+of\s+(.+?)\s+(?:is|was|are|were)\s+(?:attributed\s+to|from|due\s+to|supplied\s+by)\s+(.+?)\s*[?]?$"#, text)
+        if share.count == 2, let whole = Self.subject(share[0]), let contributor = Self.subject(share[1]) {
+            self = .percentage(whole: whole, contributor: contributor)
+            return
+        }
+        let time = Self.groups(#"^how many\s+(?:(millions?|billions?|thousands?)\s+of\s+)?(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+(?:does|did|can|will)\s+(?:(?:the\s+)?(?:pdf|document|file|report)\s+say\s+)?(.+?)\s+(?:(?:can|will|did|does)\s+)?(?:take|last)\s*[?]?$"#, text)
+        if time.count == 3, let subject = Self.subject(time[2]) {
+            let unit = Self.singular(time[1]) + "s?"
+            let scale = time[0].isEmpty ? "" : #"\s+"# + Self.singular(time[0]) + #"s?(?:\s+of)?\s+"#
+            self = .duration(subject: subject, unit: scale.isEmpty ? #"\s*"# + unit : scale + unit)
+            return
+        }
+        let scopedSubject = #"([^?;,]{2,95}?)(?:\s+(?:in|during|under)\s+([^?;,]{2,65}?))?\s*[?]?$"#
+        let length = #"(milli(?:metres?|meters?)|centi(?:metres?|meters?)|metres?|meters?|millimetres?|millimeters?|mm|cm|m|inches?|feet|foot)"#
+        let dimension = Self.groups(#"^what\s+(thickness|width|height|depth|diameter|length|clearance)\s+in\s+"# + length + #"\s+is\s+(?:required|specified|given|listed)\s+for\s+"# + scopedSubject, text)
+        if dimension.count == 4, let owner = Self.subject(dimension[2]), let unit = Self.lengthUnit(dimension[1]) {
+            let amountUnit = #"(?:is|was|:|=)\s*(?:approximately\s+|about\s+)?\d[\d,]*(?:\.\d+)?\s*"# + unit
+            self = .labeledScalar(patterns: Self.scalarPatterns(label: Self.phrasePattern(dimension[0]), subject: owner, condition: dimension[3], value: amountUnit))
+            return
+        }
+        let serial = Self.groups(#"^what\s+([a-z][a-z0-9 -]{0,60}?\bserial\s+number|serial\s+number)\s+is\s+(?:required|specified|given|listed)\s+for\s+"# + scopedSubject, text)
+        if serial.count == 3, let owner = Self.subject(serial[1]) {
+            let serialValue = #"(?:is|was|:|=)\s*(?=[a-z0-9-]*\d)[a-z0-9]+(?:-[a-z0-9]+)*"#
+            self = .labeledScalar(patterns: Self.scalarPatterns(label: Self.phrasePattern(serial[0]), subject: owner, condition: serial[2], value: serialValue))
+            return
+        }
+        let count = Self.groups(#"^how\s+many\s+([a-z][a-z0-9 -]{0,70}?s\b)\s+are\s+(?:required|specified|provided|listed)\s+for\s+"# + scopedSubject, text)
+        if count.count == 3, let owner = Self.subject(count[1]) {
+            let q = #"\d+|one|two|three|four|five|six|seven|eight|nine|ten"#
+            let object = Self.phrasePattern(String(count[0].dropLast()))
+            // Both a labeled count and an explicit quantified part declaration work.
+            let label = String(object.dropLast(#"(?![\w])"#.count)) + #"s?\s+(?:count|total)\b"#
+            let quantity = #"(?:is|was|:|=)\s*(?:"# + q + ")"
+            let declaration = #"^\s*(?:"# + q + #")\s+"# + Self.phrasePattern(count[0])
+                + #"\s+are\s+(?:required|specified|provided|listed)\s+for\s+(?:the\s+)?"#
+                + Self.phrasePattern(owner) + Self.conditionSuffix(count[2]) + #"\s*\.?\s*$"#
+            self = .labeledScalar(patterns: Self.scalarPatterns(label: label, subject: owner, condition: count[2], value: quantity) + [declaration])
+            return
+        }
+        let approvalDate = Self.groups(#"^what\s+([a-z][a-z0-9 -]{0,60}?\bdate|date)\s+is\s+approved\s+for\s+"# + scopedSubject, text)
+        if approvalDate.count == 3, let owner = Self.subject(approvalDate[1]) {
+            let date = #"\d{4}-\d{2}-\d{2}"#
+            let label = Self.phrasePattern(approvalDate[0])
+            let affirmative = Self.scalarPatterns(label: #"approved\s+"# + label, subject: owner,
+                condition: approvalDate[2], value: #"(?:is|was|:|=)\s*"# + date)
+            let explicitApproval = Self.scalarPatterns(label: label, subject: owner,
+                condition: approvalDate[2], value: #"(?:is|was)\s+(?:explicitly\s+)?approved\s+(?:as|for)\s+"# + date)
+            self = .approvedDate(patterns: affirmative + explicitApproval)
+            return
+        }
+        let approvalActor = Self.groups(#"^who\s+approved\s+"# + scopedSubject, text)
+        if approvalActor.count == 2, let object = Self.subject(approvalActor[0]) {
+            let namedToken = #"(?!(?:the|a|an|responsible|acting|chief|senior|lead|approving|production|project|technical|safety|shift|office|operations|authorized|designated|company|committee|manager|officer|director|supervisor|administrator|department|board|team|staff|authority)(?![\p{L}]))(?-i:[\p{Lu}][\p{L}’'-]{1,30})"#
+            let person = namedToken + #"\s+"# + namedToken + #"(?:\s+"# + namedToken + ")?"
+            let target = #"(?:the\s+)?"# + Self.phrasePattern(object)
+            let scope = Self.conditionSuffix(approvalActor[1])
+            let active = #"^\s*"# + person + #"\s+(?:explicitly\s+)?approved\s+"# + target + scope + #"\s*\.?\s*$"#
+            let passive = #"^\s*"# + target + scope + #"\s+(?:was|were|is|are)\s+approved\s+by\s+"# + person + #"\s*\.?\s*$"#
+            self = .labeledScalar(patterns: [active, passive])
+            return
+        }
+        return nil
+    }
+
+    func accepts(_ statement: String, chunk: DocumentChunk) -> Bool {
+        let lines = statement.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        // Diagram PDF chunks often contain many unrelated one-line labels.
+        // A number from one label must not satisfy text from another.
+        let matchable = lines.count > 4 ? lines : [statement]
+        let clauses = matchable.flatMap {
+            $0.replacingOccurrences(of: #"(?<=[?!;])\s+|(?<=[.])\s+(?=[A-Z])"#,
+                with: "\u{001F}", options: .regularExpression).components(separatedBy: "\u{001F}")
+        }
+        let amount = #"(?<![\w.])(?:\d[\d,]*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|hundreds?)"#
+        switch self {
+        case .authorship(let title):
+            let documentName = (chunk.documentTitle as NSString).deletingPathExtension
+            let ownTitle = Self.subject(documentName) == title || Self.subject(chunk.title) == title
+            let label = #"^\s*(?:authors?|byline|written\s+by|prepared\s+by)\s*[:：-]?\s+[\p{L}][^\n]+"#
+            let t = Self.phrasePattern(title)
+            let relation = t + #"\s*(?:[”"'’]\s*)?(?:(?:was|is)\s+)?(?:written|authored|prepared)\s+by\s+[\p{L}]"#
+            let authored = #"\b(?:authors?\s+of|credit\s+for)\s+(?:[“"']\s*)?(?:the\s+)?"# + t + #"\s*(?:[”"'’]\s*)?(?:is|are|:|：)\s*[\p{L}]"#
+            return clauses.contains { (ownTitle && Self.has(label, $0)) || Self.has(relation, $0) || Self.has(authored, $0) }
+        case .percentage(let whole, let contributor):
+            let w = Self.phrasePattern(whole), c = Self.phrasePattern(contributor)
+            let percent = amount + #"\s*(?:%|percent\b)"#
+            let ofWhole = percent + #"\s+of\s+(?:the\s+)?"# + w
+            let attributed = ofWhole + #"\s+(?:is|was|are|were|comes?|came)\s+(?:attributed\s+to|from|due\s+to|supplied\s+by)\s+(?:the\s+)?"# + c
+            let supplied = c + #"\s+(?:accounts?\s+for|accounted\s+for|contributes?|contributed|supplies|supplied|provides?|provided)\s+"# + ofWhole
+            return clauses.contains { Self.has(attributed, $0) || Self.has(supplied, $0) }
+        case .duration(let subject, let unit):
+            let predicate = #"\s+(?:(?:can|will|may|typically)\s+)?(?:takes?|took|lasts?|lasted)\s+(?:about\s+|approximately\s+|up\s+to\s+)?"#
+            let durations = Self.phrasePattern(subject) + predicate + amount + unit + #"\b"#
+            return clauses.contains { Self.has(durations, $0) }
+        case .approvedDate(let patterns):
+            return clauses.contains { clause in
+                let parts = Self.groups(#"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)"#, clause).map { Int($0) }
+                guard patterns.contains(where: { Self.has($0, clause) }), parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2] else { return false }
+                let calendar = Calendar(identifier: .gregorian)
+                let input = DateComponents(year: year, month: month, day: day)
+                guard (1900...2199).contains(year), let date = calendar.date(from: input) else { return false }
+                let output = calendar.dateComponents([.year, .month, .day], from: date)
+                return output.year == year && output.month == month && output.day == day
+            }
+        case .labeledScalar(let patterns):
+            // Explicit support only; never pull a unit or identifier from a nearby sentence.
+            return clauses.contains { clause in
+                patterns.contains { Self.has($0, clause) }
+            }
+        }
+    }
+
+    fileprivate static func lengthUnit(_ raw: String) -> String? {
+        let unit: String
+        switch raw.lowercased() {
+        case "mm", "millimetre", "millimetres", "millimeter", "millimeters": unit = #"mm|millimet(?:res?|ers?)"#
+        case "cm", "centimetre", "centimetres", "centimeter", "centimeters": unit = #"cm|centimet(?:res?|ers?)"#
+        case "m", "metre", "metres", "meter", "meters": unit = #"m|met(?:res?|ers?)"#
+        case "inch", "inches": unit = #"in(?:\.|ch(?:es)?)?"#
+        case "foot", "feet": unit = #"ft\.?|foot|feet"#
+        default: return nil
+        }
+        return "(?:" + unit + ")"
+    }
+
+    fileprivate static func conditionSuffix(_ condition: String) -> String {
+        condition.isEmpty ? "" : #"\s+(?:in|during|under)\s+"# + phrasePattern(condition)
+    }
+
+    fileprivate static func scalarPatterns(label: String, subject: String, condition: String, value: String) -> [String] {
+        let head = #"^\s*(?:the\s+)?"# + label + #"\s+(?:for|of)\s+(?:the\s+)?"# + phrasePattern(subject)
+        let suffix = #"\s*\.?\s*$"#
+        let scope = conditionSuffix(condition)
+        let scopedLabel = head + scope + #"\s*"# + value + suffix
+        return condition.isEmpty ? [scopedLabel] : [scopedLabel, head + #"\s*"# + value + scope + suffix]
+    }
+
+    private static func singular(_ value: String) -> String {
+        value.lowercased().hasSuffix("s") ? String(value.lowercased().dropLast()) : value.lowercased()
+    }
+
+    fileprivate static func subject(_ raw: String) -> String? {
+        let normalized = raw.lowercased().replacingOccurrences(of: "’", with: "'")
+        let words = normalized.split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+        let core = words.drop(while: { ["the", "a", "an", "this", "that"].contains($0) })
+        let text = core.joined(separator: " ")
+        return text.count >= 3 && core.count <= 14 ? text : nil
+    }
+
+    fileprivate static func phrasePattern(_ phrase: String) -> String {
+        let target = phrase.split(separator: " ").map {
+            NSRegularExpression.escapedPattern(for: String($0)).replacingOccurrences(of: "'", with: "['’]")
+        }.joined(separator: #"[\s-]+"#)
+        return #"(?<![\w])"# + target + #"(?![\w])"#
+    }
+
+    private static func has(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    fileprivate static func groups(_ pattern: String, _ text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return [] }
+        return (1..<match.numberOfRanges).map { index in
+            Range(match.range(at: index), in: text).map { String(text[$0]) } ?? ""
+        }
+    }
+}
+
+/// Same original chunk, explicit definition plus an independently valid named
+/// measurement. Does not rewrite the query, source or ranking.
+/// Typed numeric evidence in a printed list. Only the immediately scoped,
+/// original bullet may link a literal name to "this layer"; no alias expansion.
+private struct ScopedDimensionBullet {
+    struct Hit {
+        let source: DocumentSearchResult
+        let quote: String
+    }
+
+    static func select(_ query: String, results: [DocumentSearchResult],
+                       originals: [DocumentChunk]) -> Hit? {
+        let parts = ExplicitFallbackProof.groups(
+            #"^what\s+thickness\s+in\s+(\w+)\s+is\s+(?:specified|required|listed)\s+for\s+(?:the\s+)?([a-z0-9][a-z0-9 -]{3,75}?)\s+in\s+(?:the\s+)?([a-z0-9][a-z0-9 -]{4,72})\s*\?$"#, query)
+        guard parts.count == 3, let unit = ExplicitFallbackProof.lengthUnit(parts[0]),
+              results.count <= 5, !results.isEmpty else { return nil }
+        let identified = ExplicitFallbackProof.groups(#"^([a-z]{1,4}-?[0-9]{1,6}|[0-9]{1,6}-[a-z]{1,4})\s+(.+?)\s+(subbase|base|layer|course)$"#, parts[1])
+        let scopeWithCount = ExplicitFallbackProof.groups(
+            #"^(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(.+)$"#, parts[2])
+        let words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+        let count = scopeWithCount.first.flatMap { Int($0) ?? words.firstIndex(of: $0.lowercased()).map { $0 + 1 } }
+        let requestedScope = count == nil ? parts[2] : scopeWithCount[1]
+        let scope = ExplicitFallbackProof.phrasePattern(requestedScope)
+        let list = #"(?i)\b(?:were|are|was|is)\s+used\s+in\s+(?:the\s+)?"# + scope + #"(?:\s*\([^):]{1,160}\))?\s*:\s*$"#
+        let value = #"\d{1,5}(?:\.\d{1,4})?\s*"# + unit
+        var hits: [Hit] = []
+        for row in results {
+            let source = row.chunk
+            let matches = originals.filter { $0.id == source.id }
+            guard matches.count == 1, let original = matches.first,
+                  original.documentID == source.documentID, original.pageNumber == source.pageNumber,
+                  original.ordinal == source.ordinal, original.sourceLineRange == source.sourceLineRange,
+                  original.citation == row.citation, original.body.utf8.elementsEqual(source.body.utf8),
+                  (source.pageNumber > 0 || source.sourceLineRange != nil), original.body.utf8.count <= 4_096 else { continue }
+            let here = original.body.components(separatedBy: .newlines)
+            guard let first = here.firstIndex(where: isBullet) else { continue }
+            let prior = source.pageNumber > 0 && source.ordinal > 0 ? originals.filter { row in
+                row.documentID == source.documentID && row.ordinal == source.ordinal - 1
+                    && row.pageNumber == source.pageNumber
+            } : []
+            let before: [String]
+            if first > 0 { before = Array(here[..<first]) }
+            else if prior.count == 1, let predecessor = prior.first, predecessor.body.utf8.count <= 1_600 {
+                let lines = predecessor.body.components(separatedBy: .newlines)
+                guard let bullet = lines.firstIndex(where: isBullet),
+                      let lastBullet = lines.lastIndex(where: isBullet),
+                      lines[(lastBullet + 1)...].allSatisfy({ line in
+                          let text = line.trimmingCharacters(in: .whitespaces)
+                          return !text.hasSuffix(":") && text.first?.isLowercase == true
+                      }),
+                      joined(lines[lastBullet...]).hasSuffix(".") else { continue }
+                // An immediately adjacent original PDF chunk may supply
+                // only the active list heading, never the numeric text.
+                guard identified.count == 3 else { continue }
+                before = Array(lines[..<bullet])
+            } else { continue }
+            guard joined(before).range(of: list, options: .regularExpression) != nil else { continue }
+
+            let indices = here.indices.filter { isBullet(here[$0]) }
+            for (offset, start) in indices.enumerated() {
+                let end = indices.indices.contains(offset + 1) ? indices[offset + 1] : here.count
+                let bullet = joined(here[start..<end])
+                guard bullet.utf8.count <= 610 else { continue }
+                if let count, identified.count == 3, let normalizedMaterial = ExplicitFallbackProof.subject(identified[1]) {
+                    let material = ExplicitFallbackProof.phrasePattern(normalizedMaterial)
+                    let item = ExplicitFallbackProof.phrasePattern(identified[0])
+                    let category = ExplicitFallbackProof.phrasePattern(identified[2])
+                    let clause = #"(?i)^[•●]\s*"# + material + #"\s+"# + category + #":\s*(?:a|the)\s+"#
+                        + item + #"\s+"# + material + #"\s+(?:layer|course|base|subbase)\s+(?:was|is)\s+used\s+in\s+"#
+                        + String(count) + #"\s+sections?\s+at\s+a\s+thickness\s+of\s+"# + value + #"\s*\.\s*$"#
+                    if let span = bullet.range(of: clause, options: .regularExpression) {
+                        hits.append(Hit(source: row, quote: String(bullet[span])))
+                    }
+                } else if count == nil {
+                    let subject = ExplicitFallbackProof.phrasePattern(parts[1])
+                    let head = #"^[•●]\s*"# + subject + #"\s*\((?-i:[A-Z]{2,8})\):\s*"#
+                    guard let title = bullet.range(of: head, options: [.regularExpression, .caseInsensitive]) else { continue }
+                    let detail = String(bullet[title.upperBound...])
+                    let match = #"(?i)(?:^|(?<=\.)\s+)the\s+thickness\s+of\s+this\s+layer\s+(?:was|is)\s+(?:kept\s+constant\s+at|set\s+at|measured\s+at)\s+"# + value + #"\s*\.\s*$"#
+                    guard let span = detail.range(of: match, options: .regularExpression) else { continue }
+                    let priorText = String(detail[..<span.lowerBound])
+                    // A second structural antecedent or competing scalar loses proof.
+                    guard priorText.range(of: #"\b(?:layers?|courses?|subbases?|bases?|slabs?|overlays?|membranes?|liners?|linings?|thickness)\b|\d\s*(?:mm|cm|inch(?:es)?)\b|[():;]"#,
+                                          options: [.regularExpression, .caseInsensitive]) == nil else { continue }
+                    hits.append(Hit(source: row, quote: bullet))
+                }
+            }
+        }
+        guard hits.count == 1 else { return nil }
+        return hits[0]
+    }
+
+    private static func isBullet(_ line: String) -> Bool { line.hasPrefix("•") || line.hasPrefix("●") }
+    private static func joined(_ lines: some Sequence<String>) -> String {
+        lines.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+private enum LocalDimensionAlias {
+    private static func koreanDefinition(in line: String) -> LiteralAliasDefinition? {
+        LiteralAliasDefinition.korean(in: line)
+    }
+
+    private static func definitions(in line: String) -> [LiteralAliasDefinition] {
+        LiteralAliasDefinition.english(in: line)
+    }
+
+    private static func koreanQuery(_ query: String) -> [String] {
+        ExplicitFallbackProof.groups(#"^\s*(?:([가-힣0-9 -]{2,35}?)에서\s+)?([가-힣][가-힣0-9 -]{1,65}?)의\s*(전폭|너비|폭)(?:은|는)\s*몇\s*(밀리미터|센티미터|미터)인가요\s*[?？]?\s*$"#, query)
+    }
+
+    private static func englishQuery(_ query: String) -> [String] {
+        ExplicitFallbackProof.groups(#"^what\s+(thickness|width|height|depth|length|clearance)\s+in\s+(\w+)\s+is\s+(?:required|specified|given|listed)\s+for\s+([^?;,]{2,95}?)(?:\s+(?:in|during|under)\s+([^?;,]{2,65}?))?\s*[?]?$"#, query)
+    }
+
+    /// The same exact field/condition/unit and three-line original-definition
+    /// checks, but applied only to already retrieved proof candidates. The
+    /// actor validates source-wide uniqueness from the indexed edition.
+    static func indexedCandidate(query: String, results: [DocumentSearchResult],
+                                 publications: [UUID: IndexedAliasPublication]) -> IndexedAliasCandidate? {
+        guard !publications.isEmpty, !results.isEmpty, results.count <= 5 else { return nil }
+        let ko = koreanQuery(query)
+        let en = englishQuery(query)
+        let language: LiteralAliasDefinition.Language
+        let owner: String
+        if ko.count == 4 {
+            language = .ko
+            owner = ko[1]
+        } else if en.count == 4, en[2].trimmingCharacters(in: .whitespaces)
+                    .range(of: #"^[A-Z]{2,8}$"#, options: .regularExpression) == nil {
+            language = .en
+            owner = en[2]
+        } else { return nil }
+        guard let normal = ExplicitFallbackProof.subject(owner) else { return nil }
+        var originals: [DocumentChunk] = []
+        var total = 0
+        for row in results {
+            let source: DocumentChunk
+            if let publication = publications[row.chunk.documentID] {
+                guard let original = publication.original(for: row) else { return nil }
+                source = original
+            } else {
+                // Unpublished/short results participate only as competing
+                // passages, and cannot themselves yield this indexed proof.
+                source = row.chunk
+            }
+            let length = source.body.utf8.count
+            guard length <= 49_152 - total else { return nil }
+            originals.append(source); total += length
+        }
+        let selected = language == .ko
+            ? selectKoreanWidth(query: query, results: results, sourceChunks: originals)
+            : select(query: query, results: results, sourceChunks: originals)
+        guard let (row, quote) = selected, let publication = publications[row.chunk.documentID],
+              let original = publication.original(for: row) else { return nil }
+        let definitions = Set(splitLines(original.body).flatMap { line in
+            language == .ko ? (koreanDefinition(in: line).map { [$0] } ?? []) : self.definitions(in: line)
+        }.filter { $0.phrase == normal })
+        guard definitions.count == 1, let definition = definitions.first,
+              let lookup = publication.catalog.request(language: language, owner: owner, code: definition.code) else { return nil }
+        return .init(publicationID: publication.generation, lookup: lookup, source: row, quote: quote)
+    }
+
+    // Hangul initial letters do not imply a Latin acronym. Only a complete
+    // standalone parenthetical definition in original text establishes it.
+    static func selectKoreanWidth(query: String, results: [DocumentSearchResult], sourceChunks: [DocumentChunk]) -> (DocumentSearchResult, String)? {
+        let groups = koreanQuery(query)
+        guard groups.count == 4, let owner = ExplicitFallbackProof.subject(groups[1]),
+              let documents = originalsInScope(results: results, chunks: sourceChunks) else { return nil }
+        let unit = ["밀리미터": "(?:mm|밀리미터)", "센티미터": "(?:cm|센티미터)", "미터": "(?:m|미터)"][groups[3]]
+        guard let unit else { return nil }
+        let condition = groups[0].isEmpty ? "" : ExplicitFallbackProof.phrasePattern(groups[0]).replacingOccurrences(of: #"(?![\w])"#, with: "") + #"에서\s+"#
+        var selected: (DocumentSearchResult, String)?
+        for row in results {
+            let chunk = row.chunk
+            let source = documents[chunk.documentID, default: []]
+            guard sameOriginal(row, source: source) else { continue }
+            let allLines = source.flatMap { splitLines($0.body) }
+            let definitions = Set(allLines.compactMap(koreanDefinition(in:)))
+            let candidates = definitions.filter { $0.phrase == owner }
+            guard candidates.count == 1, let binding = candidates.first,
+                  definitions.filter({ $0.code == binding.code }).count == 1 else { continue }
+            let marker = #"\([ \t]*"# + NSRegularExpression.escapedPattern(for: binding.code) + #"[ \t]*\)"#
+            // An unparsed second use as a parenthetical expansion may signal
+            // another meaning; never silently discard potentially conflicting text.
+            guard allLines.allSatisfy({ line in
+                line.range(of: marker, options: .regularExpression) == nil || koreanDefinition(in: line) == binding
+            }) else { continue }
+            let rule = #"^\s*"# + condition + binding.code + #"의\s*"# + groups[2]
+                + #"(?:은|는)\s*(?:약\s*)?\d+(?:[.,]\d+)*\s*"# + unit + #"(?:입니다|이다|예요)?\s*\.?\s*$"#
+            let lines = splitLines(chunk.body)
+            for (index, line) in lines.enumerated() where index > 0 {
+                guard lines[max(0, index - 3)..<index].contains(where: { koreanDefinition(in: $0) == binding }),
+                      line.range(of: rule, options: .regularExpression) != nil else { continue }
+                guard selected == nil else { return nil }
+                selected = (row, line)
+            }
+        }
+        return selected
+    }
+
+    private static func originalsInScope(results: [DocumentSearchResult], chunks: [DocumentChunk]) -> [UUID: [DocumentChunk]]? {
+        let resultDocuments = Set(results.map(\.chunk.documentID))
+        var originals: [UUID: [DocumentChunk]] = [:]
+        var totalBytes = 0
+        for original in chunks where resultDocuments.contains(original.documentID) {
+            totalBytes += original.body.utf8.count
+            guard totalBytes <= 49_152, originals[original.documentID, default: []].count < 24 else { return nil }
+            originals[original.documentID, default: []].append(original)
+        }
+        return originals
+    }
+
+    private static func sameOriginal(_ result: DocumentSearchResult, source: [DocumentChunk]) -> Bool {
+        let row = result.chunk
+        let matching = source.filter { $0.id == row.id }
+        guard matching.count == 1, let original = matching.first else { return false }
+        return Data(original.body.utf8) == Data(row.body.utf8) && original.citation == result.citation
+            && original.pageNumber == row.pageNumber && original.ordinal == row.ordinal
+            && original.sourceLineRange == row.sourceLineRange && (row.pageNumber > 0 || row.sourceLineRange != nil)
+    }
+
+    static func select(query: String, results: [DocumentSearchResult], sourceChunks: [DocumentChunk]) -> (DocumentSearchResult, String)? {
+        let parts = englishQuery(query)
+        guard parts.count == 4, let owner = ExplicitFallbackProof.subject(parts[2]),
+              let unit = ExplicitFallbackProof.lengthUnit(parts[1]), !results.isEmpty else { return nil }
+        let resultDocuments = Set(results.map(\.chunk.documentID))
+        var byDocument: [UUID: [DocumentChunk]] = [:]
+        var totalBytes = 0
+        for original in sourceChunks where resultDocuments.contains(original.documentID) {
+            totalBytes += original.body.utf8.count
+            guard totalBytes <= 49_152, byDocument[original.documentID, default: []].count < 24 else { return nil }
+            byDocument[original.documentID, default: []].append(original)
+        }
+        let bindingsByDocument = byDocument.mapValues { originals in
+            Set(originals.flatMap { splitLines($0.body).flatMap(definitions(in:)) })
+        }
+        let codeOwner = parts[2].trimmingCharacters(in: .whitespaces)
+        if codeOwner.range(of: #"^[A-Z]{2,8}$"#, options: .regularExpression) != nil {
+            // For a bare acronym no competing meaning in the retrieved
+            // document scope may be inferred away.
+            let senses = Set(bindingsByDocument.values.flatMap { $0 }.filter { $0.code == codeOwner })
+            guard senses.count == 1 else { return nil }
+        }
+        var selected: (DocumentSearchResult, String)?
+        for row in results {
+            let chunk = row.chunk
+            let originals = byDocument[chunk.documentID, default: []].filter { $0.id == chunk.id }
+            guard originals.count == 1, let original = originals.first,
+                  original.body == chunk.body, original.citation == row.citation,
+                  original.pageNumber == chunk.pageNumber, original.ordinal == chunk.ordinal,
+                  original.sourceLineRange == chunk.sourceLineRange,
+                  chunk.pageNumber > 0 || chunk.sourceLineRange != nil else { continue }
+            let local = bindingsByDocument[chunk.documentID, default: []]
+            let candidates = local.filter { $0.phrase == owner || $0.code == codeOwner }
+            guard candidates.count == 1, let binding = candidates.first,
+                  local.filter({ $0.code == binding.code || $0.phrase == binding.phrase }).count == 1 else { continue }
+            let target = binding.phrase == owner ? binding.code.lowercased() : binding.phrase
+            let quantity = #"(?:is|was|:|=)\s*(?:approximately\s+|about\s+)?\d[\d,]*(?:\.\d+)?\s*"# + unit
+            let rules = ExplicitFallbackProof.scalarPatterns(label: ExplicitFallbackProof.phrasePattern(parts[0]),
+                subject: target, condition: parts[3], value: quantity)
+            let lines = splitLines(chunk.body)
+            for (index, line) in lines.enumerated() where index > 0 {
+                let near = lines[max(0, index - 3)..<index]
+                guard near.contains(where: { definitions(in: $0).contains(binding) }),
+                      rules.contains(where: { line.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }) else { continue }
+                guard selected == nil else { return nil }
+                selected = (row, line)
+            }
+        }
+        return selected
+    }
+
+    private static func splitLines(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+}
+
+/// Only explicit named service-fee questions. A matching purpose and
+/// amount do not make a neighboring product's charge applicable.
+private struct NamedServiceFeeProof {
+    private let patterns: [String]
+
+    init?(_ query: String) {
+        let ko = ExplicitFallbackProof.groups(
+            #"^\s*([가-힣A-Za-z0-9 -]{2,72}?)의\s+([가-힣 ]{2,28}?)(?:은|는|이|가)\s*얼마(?:인가요|입니까|예요|에요|야)?\s*[?？]?\s*$"#, query)
+        if ko.count == 2, let service = EvidenceVocabulary.serviceFees.first(where: { variants in
+            variants.contains { Self.compact($0) == Self.compact(ko[1]) }
+        }) {
+            let subject = Self.phrase(ko[0])
+            let fee = "(?:" + Set(service.map(Self.compact)).sorted().map { name in
+                name.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s*"#)
+            }.joined(separator: "|") + ")"
+            let amount = #"(?:\d[\d,]*(?:\.\d+)?\s*(?:억\s*원|만\s*원|천\s*원|원)|무료|면제)"#
+            let tail = #"(?:(?:입니다|이다|이에요|예요|에요|으로\s*정해져\s*있습니다))?\s*\.?\s*$"#
+            patterns = [#"^\s*"# + subject + #"(?:의\s*|\s+)"# + fee
+                + #"(?:(?:은|는|이|가)\s*|\s*[:：=]\s*)"# + amount + tail]
+            return
+        }
+        let service = #"(inspection|maintenance|installation|repair|replacement|delivery|shipping|removal|transportation)"#
+        let en = ExplicitFallbackProof.groups(
+            #"^\s*(?:what\s+is\s+the\s+|how\s+much\s+is\s+the\s+)"# + service
+            + #"\s+(?:fee|cost|charge)\s+(?:for|of)\s+(?:the\s+)?([a-z0-9][a-z0-9 '-]{1,71}?)\s*\??\s*$"#, query)
+        guard en.count == 2,
+              en[1].range(of: #"\b(?:per|with|without|before|after|during|under)\b"#, options: [.regularExpression, .caseInsensitive]) == nil
+        else { return nil }
+        let owner = Self.phrase(en[1])
+        let fee = NSRegularExpression.escapedPattern(for: en[0]) + #"\s+(?:fee|cost|charge)"#
+        let amount = #"(?:[$£€]\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(?:USD|GBP|EUR|dollars?|pounds?|euros?)|free|waived)"#
+        let end = #"\s*\.?\s*$"#
+        let predicate = #"\s*(?:is\s+|was\s+|:\s*|=\s*)"# + amount + end
+        patterns = [#"^\s*(?:the\s+)?"# + fee + #"\s+(?:for|of)\s+(?:the\s+)?"# + owner + predicate,
+                    #"^\s*(?:the\s+)?"# + owner + #"(?:'s|’s)?\s+"# + fee + predicate]
+    }
+
+    func accepts(_ statement: String) -> Bool {
+        patterns.contains { statement.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+
+    private static func compact(_ value: String) -> String { value.filter { !$0.isWhitespace } }
+
+    private static func phrase(_ value: String) -> String {
+        value.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"\s+"#)
+    }
+}
+
+/// A retrieved timing rule must bind the requested label, subject, applicability
+/// condition and scalar in one clause. Rank alone cannot resolve conflicting rules.
+private struct ApplicableTimingEvidence {
+    let condition: String
+    let metric: String
+    let subject: String
+
+    init?(_ query: String) {
+        let pieces = Self.groups(
+            #"^\s*(?:for\s+([^,?]{2,80}),\s*)?what\s+([\p{L}\p{N} -]{0,70}\b(?:period|interval|window|duration))\s+applies\s+to\s+([^,?]{2,80}?)\s*\??\s*$"#,
+            query
+        )
+        guard pieces.count == 3 else { return nil }
+        (condition, metric, subject) = (pieces[0], pieces[1], Self.withoutArticle(pieces[2]))
+    }
+
+    func select(_ results: [DocumentSearchResult]) -> (DocumentSearchResult, String)? {
+        let applicability = #"(?:(?:in|during|under|for)\s+([^;!?]+?)\s+)?"#
+        let pattern = #"^(?:the\s+)?"# + Self.phrase(metric) + #"\s+for\s+(?:the\s+)?"#
+            + Self.phrase(subject) + #"\s+"# + applicability
+            + #"(?:is|was)\s+(\d+(?:\.\d+)?)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\.?$"#
+        var chosen: (DocumentSearchResult, String)?
+        var established: String?
+        for result in results {
+            let clauses = result.chunk.body.replacingOccurrences(of: #"(?<=[.!?])\s+|\n+"#,
+                with: "\u{001F}", options: .regularExpression).components(separatedBy: "\u{001F}")
+            for clause in clauses {
+                let statement = clause.trimmingCharacters(in: .whitespacesAndNewlines)
+                let groups = Self.groups(pattern, statement)
+                guard groups.count == 3, let magnitude = Decimal(string: groups[1], locale: Locale(identifier: "en_US_POSIX")),
+                      condition.isEmpty || Self.normalize(groups[0]) == Self.normalize(condition) else { continue }
+                let unit = groups[2].lowercased()
+                let quantity = "\(magnitude)|" + (unit.hasSuffix("s") ? String(unit.dropLast()) : unit)
+                guard established == nil || established == quantity else { return nil }
+                established = quantity
+                if chosen == nil { chosen = (result, statement) }
+            }
+        }
+        return chosen
+    }
+
+    private static func withoutArticle(_ value: String) -> String {
+        value.replacingOccurrences(of: #"^the\s+"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.lowercased().split(whereSeparator: { $0.isWhitespace || $0 == "-" }).joined(separator: " ")
+    }
+
+    private static func phrase(_ value: String) -> String {
+        normalize(value).split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"[\s-]+"#)
+    }
+
+    private static func groups(_ pattern: String, _ value: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) else { return [] }
+        return (1..<match.numberOfRanges).map { index in
+            Range(match.range(at: index), in: value).map { String(value[$0]) } ?? ""
+        }
+    }
+}
+
+/// A trailing English "during [condition]" is a restrictive qualifier, not
+/// another relevance term. A different operating context cannot answer it.
+private struct ExplicitTimingCondition {
+    private let scopedPhrase: String
+    private let metricPhrase: String
+
+    init?(_ query: String) {
+        let words = #"[a-z0-9][a-z0-9'’-]*(?:[ \t]+[a-z0-9][a-z0-9'’-]*)"#
+        let shape = #"^\s*(?:what\s+is\s+the\s+(\#(words){0,7})|what\s+(\#(words){0,7})\s+is\s+(?:given|specified|required|set)|how\s+many\s+(\#(words){0,7})\s+are\s+(?:used|specified|required|listed))\s+for\s+[^?;\n]{2,100}?\s+during\s+(\#(words){1,7})\s*\??\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: shape, options: .caseInsensitive),
+              let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let scope = Range(match.range(at: 4), in: query),
+              let metricGroup = (1...3).first(where: { match.range(at: $0).location != NSNotFound }),
+              let metric = Range(match.range(at: metricGroup), in: query) else { return nil }
+        let conditionWords = query[scope].split(whereSeparator: { $0.isWhitespace || $0 == "-" })
+        guard conditionWords.count <= 9,
+              !conditionWords.contains(where: { ["and", "or", "except"].contains($0.lowercased()) }) else { return nil }
+        scopedPhrase = conditionWords.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"[ \t-]+"#)
+        var metricWords = query[metric].split(whereSeparator: { $0.isWhitespace || $0 == "-" })
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+        if metricGroup == 3, let final = metricWords.last, final.hasSuffix("s"), !final.hasSuffix("ss") {
+            metricWords[metricWords.count - 1] = final + "|" + String(final.dropLast())
+            metricWords[metricWords.count - 1] = "(?:" + metricWords[metricWords.count - 1] + ")"
+        }
+        metricPhrase = #"(?<![\w])"# + metricWords.joined(separator: #"[ \t-]+"#) + #"(?![\w])"#
+    }
+
+    func accepts(_ statement: String) -> Bool {
+        guard statement.range(of: #"\b(?:no|not|never|except|excluding|outside|unless|without|instead|but)\b|[;?\n]"#,
+                              options: [.regularExpression, .caseInsensitive]) == nil else { return false }
+        let scope = #"(?:during|in|under)\s+"# + scopedPhrase
+        let subject = #"\s+(?:for|of)\s+[^,;.\n]{1,100}?"#
+        let scalar = #"(?:is|are|was|were)\s+(?:about\s+|approximately\s+)?\d+(?:[.,]\d+)*\s*(?:[\p{L}%]+(?:[ \t]+[\p{L}%]+){0,3})?"#
+        let label = #"(?:the\s+)?"# + metricPhrase + #"(?:\s+(?:count|total))?"# + subject
+        let trailingPredicate = label + #"\s+"# + scope + #"\s+"# + scalar
+        let finalScope = label + #"\s+"# + scalar + #"\s+"# + scope
+        let leadingScope = scope + #",\s+"# + label + #"\s+"# + scalar
+        // A heading, nearby clause, or unrelated number cannot lend proof.
+        return [trailingPredicate, finalScope, leadingScope].contains {
+            statement.range(of: #"^\s*"# + $0 + #"\s*[.]?\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+}
+
+/// Explicit yes/no questions about what one source leaves outside its
+/// stated scope. Synonyms are bound to grammatical roles, never to ranking.
+private struct CoverageOmissionEvidence {
+    let artifact: String
+    let cause: String
+
+    private static let object =
+        #"(?:major|significant|substantial)\s+(?:changes?|impacts?|effects?|consequences?)\s+(?:caused\s+by|due\s+to|from|of)\s+"#
+    private static let causeWords = #"[\p{L}][\p{L}'’-]*(?:\s+[\p{L}][\p{L}'’-]*){0,5}"#
+    private static let queryVerb = #"(?:leave\s+out|omit|exclude|not\s+cover)"#
+    private static let excluded = #"(?:omits?|excludes?|leaves?\s+out|does\s+not\s+cover|doesn't\s+cover)"#
+    private static let included = #"(?:includes?|covers?|shows?|does\s+not\s+omit|does\s+not\s+exclude|doesn't\s+omit|doesn't\s+exclude)"#
+
+    init?(_ query: String) {
+        let kinds = #"picture|image|visual|diagram|illustration|chart|graph|table|map|report|document|guide|study"#
+        let pattern = #"^\s*does\s+(?:this|the)\s+("# + kinds + #")\s+"# + Self.queryVerb
+            + #"(?:\s+the)?\s+"# + Self.object + "(" + Self.causeWords + #")\s*[?]?\s*$"#
+        guard let groups = Self.captures(pattern, query), groups.count == 2,
+              let cause = Self.causeKey(groups[1]) else { return nil }
+        artifact = Self.artifactKey(groups[0])
+        self.cause = cause
+    }
+
+    func select(_ results: [DocumentSearchResult]) -> (DocumentSearchResult, String)? {
+        var exclusions: [(DocumentSearchResult, String)] = []
+        let kind = #"(?:picture|image|visual|diagram|illustration|chart|graph|table|map|report|document|guide|study)"#
+        let source = #"^(?:this|the)\s+("# + kind + #")\s+"#
+        let prefix = #"(?:shows|depicts|describes|illustrates|summarizes|presents|models)\s+[^.!?;\n]{1,130},\s+"#
+        let body = #"(?:\s+the)?\s+"# + Self.object + "(" + Self.causeWords + #")\s*[.]?$"#
+        let omit = source + "(?:" + Self.excluded + "|" + prefix + #"(?:omitting|excluding|leaving\s+out))"# + body
+        let cover = source + Self.included + body
+        for result in results {
+            for raw in result.chunk.body.components(separatedBy: .newlines) {
+                let lines = raw.replacingOccurrences(of: #"(?<=[.!?;])\s+"#, with: "\u{001F}",
+                                                     options: .regularExpression).components(separatedBy: "\u{001F}")
+                for item in lines {
+                    let text = item.trimmingCharacters(in: .whitespaces)
+                    if matches(cover, text) { return nil }
+                    if matches(omit, text) { exclusions.append((result, text)) }
+                }
+            }
+        }
+        // Preserve the exact original assertion; do not invent a yes/no summary.
+        return exclusions.first
+    }
+
+    private func matches(_ pattern: String, _ text: String) -> Bool {
+        guard let groups = Self.captures(pattern, text), groups.count == 2 else { return false }
+        return Self.artifactKey(groups[0]) == artifact && Self.causeKey(groups[1]) == cause
+    }
+
+    private static func artifactKey(_ raw: String) -> String {
+        let (key, aliases) = ("illustration", ["picture", "image", "visual", "diagram", "illustration"])
+        let word = raw.lowercased()
+        if aliases.contains(word) { return key }
+        return ["chart", "graph"].contains(word) ? "chart" : word
+    }
+
+    private static func causeKey(_ raw: String) -> String? {
+        let word = raw.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // Do not silently discard scope qualifiers such as "but", "only" or
+        // environmental/region qualifiers. Unrecognized names are literal.
+        if ["people", "humans", "human activity", "human activities", "human influence", "human influences"].contains(word) {
+            return "human activity"
+        }
+        let forbidden = Set(["except", "only", "but", "when", "unless", "not", "sometimes", "whether", "during"])
+        guard forbidden.isDisjoint(with: word.split(separator: " ").map(String.init)) else { return nil }
+        return word.isEmpty ? nil : word
+    }
+
+    private static func captures(_ pattern: String, _ text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (1..<match.numberOfRanges).compactMap {
+            Range(match.range(at: $0), in: text).map { String(text[$0]) }
+        }
+    }
+}
+
+/// A scoped headcount for one explicit reporting month or quarter is
+/// not interchangeable with another period, even in the same document.
+private struct ScopedPeriodHeadcount {
+    private let statement: NSRegularExpression
+    private static let koMetrics = #"관람객|방문객|참가자|참석자|등록자|이용자"#
+    private static let enMetrics = #"visitors|attendees|participants|registrants|users"#
+    private static let englishMonths = ["january", "february", "march", "april", "may", "june",
+                                        "july", "august", "september", "october", "november", "december"]
+    private static let statementStart = #"(?m)(?:^\h*(?:[○□•-]\h*)?|(?<=[.!?;])\h+)"#
+    private static let amount = #"(?<![0-9.,-])(?:[0-9]{1,3}(?:,[0-9]{3}){1,3}|[0-9]{1,12})(?![0-9.,])"#
+
+    init?(_ query: String) {
+        let koPeriod = #"([12][0-9]{3})년\s*(?:(0?[1-9]|1[0-2])월|([1-4])\s*분기)"#
+        let koQuestion = #"^\s*"# + koPeriod + #"(?:의|에)?\s+([가-힣A-Za-z0-9· ]{2,50}?)\s+(?:(전체|총|외국인|국내)\s+)?"#
+            + "(" + Self.koMetrics + #")(?:\s*수)?(?:는|은|이|가)?\s*몇\s*명(?:인가요|입니까|이에요|이었나요|이야|이었어|인가)?\s*[?？]?\s*$"#
+        if let g = Self.groups(koQuestion, query), g.count == 6 {
+            let year = g[0] + #"년\s*"#
+            let period: String
+            if let month = Int(g[1]) { period = year + "0?" + String(month) + #"\s*월(?!\s*[0-9]{1,2}\s*일)"# }
+            else if let quarter = Int(g[2]) { period = year + String(quarter) + #"\s*분기"# }
+            else { return nil }
+            let role = ["전체", "총", ""].contains(g[4]) ? #"(?:(?:전체|총)\s*)?"# : Self.literal(g[4]) + #"\s*"#
+            let entity = Self.literal(g[3].trimmingCharacters(in: .whitespaces))
+            let owner = entity + #"(?:\s*\([^()\n]{1,38}\))?(?:은|는|의|이|가|에서)?"#
+            let metric = role + g[5] + #"(?:\s*수)?(?:은|는|이|가)?"#
+            let reported = #"(?:을\s*(?:기록|집계|발표|확인)(?:했다|하였다|해|했으며|하며|하\s*여)|으로\s*(?:집계|확인)(?:됐다|되었다|되어)|이다|이었다|입니다|(?=[ \t]*[.\n]|$))"#
+            let body = #"\s+"# + metric + #"\s*[:：]?\s*"# + "(" + Self.amount + ")" + #"\s*명"# + reported
+            let proof = Self.statementStart + "(?:" + owner + #"\s+"# + period + #"|"# + period + #"\s+"# + owner + ")" + body
+            guard let compiled = try? NSRegularExpression(pattern: proof, options: .caseInsensitive) else { return nil }
+            statement = compiled
+            return
+        }
+
+        let month = Self.englishMonths.joined(separator: "|")
+        let enPeriod = "(?:(" + month + #")\s+([12][0-9]{3})|(?:q([1-4])|quarter\s+([1-4]))\s+(?:of\s+)?([12][0-9]{3}))"#
+        let enQuestion = #"^\s*how many (?:(total|international|domestic)\s+)?("# + Self.enMetrics
+            + #") did (?:the )?([a-z0-9][a-z0-9 &'’-]{1,60}?) (?:record|report|receive|count|register|have) in "# + enPeriod + #"\s*[?]?\s*$"#
+        guard let g = Self.groups(enQuestion, query), g.count == 8 else { return nil }
+        let period: String
+        if !g[3].isEmpty { period = g[3] + #"\s+"# + g[4] }
+        else {
+            let ordinal = g[5].isEmpty ? g[6] : g[5]
+            period = #"(?:q\s*"# + ordinal + #"|quarter\s+"# + ordinal + #")\s+(?:of\s+)?"# + g[7]
+        }
+        let owner = Self.statementStart + #"(?:the\s+)?"# + Self.literal(g[2]) + #"\s+(?:recorded|reported|received|counted|registered|had)\s+"#
+        let role = ["", "total"].contains(g[0]) ? #"(?:total\s+)?"# : g[0] + #"\s+"#
+        let proof = owner + "(" + Self.amount + ")" + #"\s+"# + role + g[1] + #"\s+in\s+"# + period + #"(?![\w])"#
+        guard let compiled = try? NSRegularExpression(pattern: proof, options: .caseInsensitive) else { return nil }
+        statement = compiled
+    }
+
+    func select(_ results: [DocumentSearchResult]) -> (DocumentSearchResult, String)? {
+        var unique: [String: (DocumentSearchResult, String)] = [:]
+        for result in results {
+            let text = result.chunk.body
+            for hit in statement.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(hit.range, in: text),
+                      let amount = Range(hit.range(at: 1), in: text) else { continue }
+                let key = result.chunk.documentID.uuidString + ":" + text[amount].filter(\.isNumber)
+                if unique[key] == nil { unique[key] = (result, String(text[range])) }
+            }
+        }
+        // Two literal rows with conflicting reported values are not a single answer.
+        return unique.count == 1 ? unique.values.first : nil
+    }
+
+    private static func literal(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: #"\s+"#)
+    }
+
+    private static func groups(_ pattern: String, _ text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        return (1..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
+    }
+}
+
 /// A conservative, local admission check. Retrieval scores alone are not evidence
 /// that a paragraph contains the requested attribute or the requested model.
 private struct EvidenceRequest {
@@ -95,6 +872,13 @@ private struct EvidenceRequest {
     private let methodPattern: String?
     private let methodSubject: String?
     private let conditionalStem: String?
+    private let originalEnglishAnchors: Set<String>?
+    private let explicitFallbackProof: ExplicitFallbackProof?
+    private let explicitTimingCondition: ExplicitTimingCondition?
+    private let namedServiceFeeProof: NamedServiceFeeProof?
+    private let requestedPolicyEffectiveDate: String?
+    private let submissionStartStatement: String?
+    let asksLiteralPostalCutoff: Bool
 
     init(query originalQuery: String, rewrite: QueryRewritePreview) {
         let query = rewrite.originalQuery == originalQuery ? rewrite.requestQuery : originalQuery
@@ -102,7 +886,15 @@ private struct EvidenceRequest {
         // query for every facet, topic, and subject group below, and
         // the stored query is already the lowercased form.
         let normalizedQuery = query.lowercased()
+        submissionStartStatement = Self.submissionStartPattern(for: originalQuery.lowercased())
+        let policyDates = Set(Self.matches(Self.policyEffectiveDate, in: originalQuery.lowercased()))
+        requestedPolicyEffectiveDate = policyDates.count == 1 ? policyDates.first.map {
+            String($0.suffix(10))
+        } : nil
         self.query = normalizedQuery
+        explicitFallbackProof = ExplicitFallbackProof(query)
+        explicitTimingCondition = ExplicitTimingCondition(originalQuery)
+        namedServiceFeeProof = NamedServiceFeeProof(query)
         widthRequest = ExplicitWidthRequest(query: query)
         terms = rewrite.primaryTerms
         let attributeQuery = QuestionIntentRewriteService.removingFailedStartIdiom(normalizedQuery)
@@ -112,6 +904,23 @@ private struct EvidenceRequest {
             }
             return facet
         }
+        if let calendarDay = Self.koreanCalendarDayFacet(in: originalQuery) {
+            // “몇 월 며칠” requests a calendar date, not a duration in days.
+            requested.removeAll { $0.queries.contains("며칠") }
+            requested.append(calendarDay)
+        }
+        if let scheduledDay = Self.koreanScheduledDayFacet(in: originalQuery) {
+            requested.append(scheduledDay)
+        }
+        let postalCutoff = Self.koreanPostalCutoffFacet(in: originalQuery)
+        asksLiteralPostalCutoff = postalCutoff != nil
+        if let postalCutoff {
+            requested.append(postalCutoff)
+        }
+        if let cutoff = Self.koreanRelativeAcceptanceCutoff(in: originalQuery) {
+            requested.removeAll { $0.queries.contains("언제까지") }
+            requested.append(cutoff)
+        }
         // Refine a generic metric instead of treating its qualifier as a
         // second attribute. Otherwise two unrelated sentences could qualify.
         if let i = requested.firstIndex(where: { $0.queries.contains("기간") }),
@@ -119,10 +928,31 @@ private struct EvidenceRequest {
             let duration = requested[i]
             requested[i] = Facet(queries: duration.queries, labels: [action], value: duration.value, unit: duration.unit)
         }
+        // A warranty duration by itself says nothing about which work is covered.
+        // Preserve duration requests such as “공짜로 수리해 주는 기간이 몇 개월이야?”.
+        if requested.isEmpty, Self.has(EvidenceVocabulary.freeRepair, in: attributeQuery) {
+            requested.append(Facet(queries: ["수리"], labels: ["수리"],
+                value: #"(?:무상|유상|무료|유료|공짜)(?:으로|로)?\s*수리|수리(?:비용|비)?(?:는|가|도|를\s*받으면)?\s*(?:무상|유상|무료|유료|공짜)"#))
+        }
         let fees = EvidenceVocabulary.feeNames.filter { Self.contains($0, inLowercased: attributeQuery) }
         if !fees.isEmpty {
             requested.removeAll { $0.queries.contains("요금") }
             requested += fees.map { Facet(queries: $0, labels: $0, value: Self.money + "|무료|면제") }
+        }
+        // Installation quotes can charge per device or per visit. Keep the
+        // explicitly requested rate basis bound to the amount in the clause.
+        let installationFee = ["설치비", "설치 비용", "설치 요금", "설치요금", "installation fee", "installation cost"]
+        if Self.contains(installationFee, inLowercased: attributeQuery) {
+            let bases = [#"(?<![가-힣])대\s*당(?![가-힣])|\bper\s+unit\b"#,
+                         #"(?<![가-힣])방문\s*당(?![가-힣])|\bper\s+visit\b"#]
+                .filter { Self.has($0, in: attributeQuery) }
+            if bases.count == 1, let basis = bases.first {
+                let amount = #"(?:[$₩]\s*\d[\d,.]*|\d[\d,.]*\s*(?:만원|원|usd|dollars?)|무료|면제|\bfree\b)"#
+                let qualifier = "(?:" + basis + ")"
+                requested.removeAll { Self.contains(installationFee, in: $0.queries.joined(separator: " ")) }
+                requested.append(Facet(queries: installationFee, labels: installationFee,
+                    value: qualifier + #"\s*[:：]?\s*"# + amount + "|" + amount + #"\s*"# + qualifier))
+            }
         }
         // A fee refund or another item's deposit is not evidence about this deposit.
         if Self.contains(["deposit"], inLowercased: attributeQuery),
@@ -132,6 +962,16 @@ private struct EvidenceRequest {
             let label = owner.map { $0 + " deposit" } ?? "deposit"
             requested.removeAll { $0.queries == Self.refundTerms }
             requested.append(Facet(queries: Self.refundTerms, labels: [label], value: #"refund|deposit\s+back"#))
+        }
+        if namedServiceFeeProof != nil {
+            // The exact clause proof validates the requested service and the
+            // amount itself, including an explicitly waived charge.
+            requested.removeAll { facet in
+                facet.queries.contains("요금") || EvidenceVocabulary.serviceFees.contains(facet.queries)
+            }
+        }
+        if let access = Self.cohortAccessFacet(in: originalQuery.lowercased()) {
+            requested.append(access)
         }
         facets = requested
         models = Self.modelIdentifiers(in: query)
@@ -171,6 +1011,21 @@ private struct EvidenceRequest {
             ["집진 필터", "집진필터", "hepa filter", "dust filter"]
         ]
         subjects = subjectGroups.filter { Self.contains($0, inLowercased: normalizedQuery) }
+
+        // The general English fallback otherwise accepts passages that
+        // matched only "can", "in", "by", or a rewritten term. A specific,
+        // structured evidence rule can establish relevance without lexical
+        // overlap; the unscoped fallback cannot. Keep the search candidates
+        // visible and require an original content word in the cited statement.
+        if requested.isEmpty, models.isEmpty, topics.isEmpty, subjects.isEmpty,
+           normalizedQuery.unicodeScalars.allSatisfy(\.isASCII) {
+            let words = Self.matches("[a-z]+", in: normalizedQuery)
+            originalEnglishAnchors = words.count >= 5 ? Set(words.filter {
+                $0.count >= 3 && !Self.englishFunctionWords.contains($0)
+            }) : nil
+        } else {
+            originalEnglishAnchors = nil
+        }
     }
 
     func accepts(_ chunk: DocumentChunk) -> Bool {
@@ -190,6 +1045,23 @@ private struct EvidenceRequest {
     }
 
     func acceptsStatement(_ text: String, chunk: DocumentChunk) -> Bool {
+        if let explicitFallbackProof, !explicitFallbackProof.accepts(text, chunk: chunk) { return false }
+        if let explicitTimingCondition, !explicitTimingCondition.accepts(text) { return false }
+        if let namedServiceFeeProof, !namedServiceFeeProof.accepts(text) { return false }
+        // A signature date is not an effective date. For explicit
+        // ISO-date policy requests, require the selected answer statement
+        // to establish the same effective date, not merely the same digits.
+        if let requestedPolicyEffectiveDate {
+            let dates = Set(Self.matches(Self.policyEffectiveDate, in: text.lowercased()).map {
+                String($0.suffix(10))
+            })
+            guard dates == [requestedPolicyEffectiveDate] else { return false }
+        }
+        if let submissionStartStatement, !Self.has(submissionStartStatement, in: text) { return false }
+        if let originalEnglishAnchors,
+           originalEnglishAnchors.isDisjoint(with: Self.matches("[a-z]+", in: text.lowercased())) {
+            return false
+        }
         if let widthRequest, !widthRequest.supports(text) { return false }
         if let methodPattern {
             guard Self.has(methodPattern, in: text) else { return false }
@@ -318,6 +1190,16 @@ private struct EvidenceRequest {
         return matches.count == 1 ? matches : []
     }
 
+    /// An explicit relation rule is different from original-word overlap,
+    /// coarse attribute facets, document-title affinity or search rank.
+    func hasStructuredStatementProof(_ statement: String) -> Bool {
+        explicitFallbackProof != nil || explicitTimingCondition != nil || namedServiceFeeProof != nil
+            || requestedPolicyEffectiveDate != nil || submissionStartStatement != nil || widthRequest != nil
+            || filterCoverModel != nil || (methodPattern != nil && methodSubject != nil)
+            || conditionalStem != nil || asksLiteralPostalCutoff
+            || (asksUnscopedWarrantyPeriod && warrantyMonths(in: statement) != nil)
+    }
+
     var requiresUniqueCondition: Bool { conditionalStem != nil }
 
     /// A simple warranty question that names no document or product.
@@ -335,6 +1217,13 @@ private struct EvidenceRequest {
         let term = statement[end]
         guard let count = Int(term.prefix(while: { $0.isASCII && $0.isNumber })) else { return nil }
         return term.hasSuffix("년") ? count * 12 : count
+    }
+
+    /// Only literal, unconditional terms can supply an answer. An unqualified
+    /// question cannot resolve a condition, another start date or a day count.
+    func conflictsWithWarranty(_ months: Int, in statement: String) -> Bool {
+        if let other = warrantyMonths(in: statement) { return other != months }
+        return Self.has(#"보증\s*기간[^.!?]{0,96}?[0-9]{1,4}\s*(?:년|개월|주|일)"#, in: statement)
     }
 
     enum CancellationFeeScope {
@@ -479,10 +1368,150 @@ private struct EvidenceRequest {
         }
     }
 
+    private static let englishFunctionWords: Set<String> = [
+        "the", "and", "but", "for", "with", "from", "into", "onto", "then", "than", "that",
+        "this", "these", "those", "there", "here", "they", "them", "their", "you", "your", "our",
+        "its", "itself", "can", "could", "would", "should", "will", "shall", "may", "might",
+        "are", "was", "were", "been", "being", "have", "has", "had", "does", "did", "doing",
+        "who", "what", "where", "when", "which", "why", "how", "while", "once", "whether", "still",
+        "any", "some", "only", "also", "very", "just", "not", "please", "tell", "know"
+    ]
+
+    // Qualify this permission question only when both the cohort and room
+    // are explicit. Preserve the source's affirmative or negative wording;
+    // the other cohort's nearby permission is not a fallback.
+    private static func cohortAccessFacet(in query: String) -> Facet? {
+        func qualifiedSubject(_ pattern: String) -> (String, String)? {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+                  let cohort = Range(match.range(at: 1), in: query),
+                  let place = Range(match.range(at: 2), in: query) else { return nil }
+            return (String(query[cohort]), NSRegularExpression.escapedPattern(for: String(query[place])))
+        }
+        let korean = #"^(등록 직원|방문객)(?:은|는|이|가|도)?\s+([가-힣 ]+(?:실|관|구역))에\s+(?:들어갈|출입할)\s*수\s*있(?:나요|습니까|어요|어)[?？]?$"#
+        if let (role, place) = qualifiedSubject(korean) {
+            let subject = NSRegularExpression.escapedPattern(for: role)
+            return Facet(queries: [role], labels: [role],
+                value: #"^\s*"# + subject + #"(?:은|는|이|가|도)\s+"# + place
+                    + #"에\s+(?:출입할|들어갈)\s*수\s*(?:있|없)"#)
+        }
+        let english = #"^(?:are|can)\s+(registered staff|visitors)\s+(?:(?:permitted|allowed) to\s+)?enter the ((?:[a-z-]+\s+){0,5}(?:room|area|library|building))[?]?$"#
+        if let (role, place) = qualifiedSubject(english) {
+            let subject = NSRegularExpression.escapedPattern(for: role)
+            return Facet(queries: [role], labels: [role],
+                value: #"^\s*"# + subject + #"\s+(?:are\s+(?:not\s+)?(?:permitted|allowed)\s+to|can(?:not|\s+not)?)\s+enter the "#
+                    + place + #"\b"#)
+        }
+        return nil
+    }
+
+    // A start-date question about a prerequisite for submitting X is
+    // not answered by a cancellation date or a prerequisite to submit Y.
+    // Only explicit start/require/submit wording opts into this rule.
+    private static func submissionStartPattern(for query: String) -> String? {
+        let pattern = #"^when did .{1,70}? (?:begin|start) requiring (?:an? |the )?([a-z-]+(?: [a-z-]+){0,7}) to (?:submit|file) (?:the )?([a-z-]+(?: [a-z-]+){0,6}?)(?: (?:in|within|under) .+)?[?]?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let condition = Range(match.range(at: 1), in: query),
+              let target = Range(match.range(at: 2), in: query) else { return nil }
+        let prerequisite = NSRegularExpression.escapedPattern(for: String(query[condition]))
+        let object = NSRegularExpression.escapedPattern(for: String(query[target]))
+        let operation = #"\b"# + prerequisite + #"\s+(?:(?:has been|is|was|became)\s+)?(?:required|mandatory)\s+(?:to (?:submit|file)|for (?:the )?(?:submission|filing) of)\s+(?:the\s+)?"#
+            + object + #"\b"#
+        let date = #"(?:\d{4}-\d{2}-\d{2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4})"#
+        let start = #"\b(?:since|starting|beginning|from|on|as of)\s+"# + date
+        return "^(?=[^;]*" + start + ")[^;]*" + operation
+    }
+
+    private static func koreanCalendarDayFacet(in query: String) -> Facet? {
+        let pattern = #"^\s*([12][0-9]{3})년\s+([가-힣0-9][가-힣0-9· ]{1,50}?)(?:\s+날짜)?(?:은|는|이|가)\s+몇\s*월\s*며칠(?:인가요|입니까|이에요)[?？]?\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let year = Range(match.range(at: 1), in: query),
+              let event = Range(match.range(at: 2), in: query) else { return nil }
+
+        let name = String(query[event])
+        // Do not reinterpret other date roles as the day the event occurs.
+        guard !has(#"접수|마감|발표일|시작일|종료일|시행일|기준일|공개일"#, in: name) else { return nil }
+        let literalName = NSRegularExpression.escapedPattern(for: name)
+        let day = #"(?:0?[1-9]|1[0-2])\s*월\s*(?:0?[1-9]|[12][0-9]|3[01])\s*일"#
+        let occurs = #"(?:이다|입니다|\s*(?:에\s*)?(?:열린다|열립니다|치러진다|치러집니다|실시된다|실시됩니다|개최된다|개최됩니다))"#
+        // Bind year, entire event name, and actual event date together.
+        // A separate header, a relative year, and a related deadline
+        // do not establish this calendar date.
+        let declaration = #"(?m)^\s*"# + String(query[year]) + #"년\s+"# + literalName
+            + #"(?:\s+날짜)?(?:은|는|이|가)\s+"# + day + occurs + #"(?=[.!?。]|\s*$)"#
+        return Facet(queries: [name], labels: [name], value: declaration)
+    }
+
+    // Only the literal "named event 예정일" shape opts into this
+    // admission rule. Mentioning the event in eligibility or application
+    // instructions does not establish its planned date.
+    private static func koreanScheduledDayFacet(in query: String) -> Facet? {
+        let question = #"^\s*([가-힣][가-힣0-9· ]{1,60}?)\s+예정일(?:은|이)(?:\s+언제(?:인가요|입니까|예요))?[?？]\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: question),
+              let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let event = Range(match.range(at: 1), in: query) else { return nil }
+        let name = String(query[event]).trimmingCharacters(in: .whitespaces)
+        // Keep syntactically unqualified labels such as "행사 예정일"
+        // outside this narrow named-event gate.
+        guard name.split(separator: " ").count >= 2 else { return nil }
+        let literalName = NSRegularExpression.escapedPattern(for: name)
+        let month = #"(?:0?[1-9]|1[0-2])"#
+        let day = #"(?:0?[1-9]|[12][0-9]|3[01])"#
+        let date = #"(?:(?:[12][0-9]{3}년\s*)?"# + month + #"\s*월\s*"# + day
+            + #"\s*일|[12][0-9]{3}-"# + month + "-" + day + ")"
+        let statement = #"(?m)^\s*"# + literalName + #"\s+예정일(?:은|이|\s*:)?\s+"# + date
+            + #"(?:이다|입니다)?(?=[.!?。]|\s*$)"#
+        return Facet(queries: [name], labels: [name], value: statement)
+    }
+
+    // The question contrasts mailing at the deadline with later receipt.
+    // Require a quoted acceptance rule, never infer one from an address,
+    // instructions for filling a form or a bare reference to a postmark.
+    private static func koreanPostalCutoffFacet(in query: String) -> Facet? {
+        let question = #"^\s*마감일에\s+우체국에서\s+보내고\s+(?:(?:그\s*)?뒤|이후에?)\s+도착해도\s+되(?:나|나요|는가요|는지요)[?？]?\s*$"#
+        guard has(question, in: query) else { return nil }
+
+        let dispatch = #"마감일(?:까지\s*찍힌)?\s+우체국\s*소인(?:분)?(?:\([^()\r\n]{1,20}\))?(?:까지|이\s+있는\s+경우만)"#
+        let receipt = #"마감일까지\s+도착한\s+경우만"#
+        let acceptance = #"\s*(?:유효하며|유효하다|유효합니다|인정한다|인정합니다)(?=[.!?。,\s]|$)"#
+        return Facet(queries: ["소인", "도착"], labels: ["마감일"],
+                     value: "(?:" + dispatch + "|" + receipt + ")" + acceptance)
+    }
+
+    // The wording asks for an acceptance criterion, not a calendar
+    // calculation. Require the requested cohort and metric, the named
+    // event, and publication eligibility together in the source sentence.
+    private static func koreanRelativeAcceptanceCutoff(in query: String) -> Facet? {
+        let pattern = #"^\s*([가-힣0-9][가-힣0-9· ]{1,65}?)\s+(등급|성적|점수)(?:은|는|이|가)\s+언제까지\s+발표(?:되어야|돼야)\s+인정(?:되나요|됩니까)[?？]?\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let scope = Range(match.range(at: 1), in: query),
+              let metric = Range(match.range(at: 2), in: query) else { return nil }
+        let words = query[scope].split(separator: " ").map(String.init)
+        guard let lastWord = words.last else { return nil }
+        let subject = words.map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: #"(?:의)?\s+"#)
+        let measure = query[metric] == "점수" ? "점수" : "(?:등급|성적)"
+        let anchor = #"(?:[가-힣]+\s+){0,4}[가-힣]*(?:시험|면접|심사|평가)"#
+        let declaration = #"(?m)^\s*"# + subject + #"\s+(?:[1-9][0-9]?급\s*이상\s+)?"#
+            + measure + #"(?:은|는|이|가)\s+"# + anchor
+            + #"\s*전날까지\s*발표된\s*"# + measure + #"만\s*인정(?:한다|합니다|된다|됩니다)(?=[.!?。]|\s*$)"#
+        return Facet(queries: [String(query[scope])], labels: [lastWord], value: declaration)
+    }
+
+    private static let isoDate = #"\d{4}-\d{2}-\d{2}(?![\d-])"#
+    private static let policyEffectiveDate = #"\bpolicy\s+(?:is\s+)?effective\s+(?:on\s+)?"# + isoDate
+
     private static let refundTerms = ["refund", "refundable", "refunded", "refunds", "환불"]
     private static let money = #"\d[\d,.]*\s*(?:만원|원|usd|dollars?)|[$₩]\s*\d"#
 
     private static let attributeFacets: [Facet] = [
+        Facet(queries: ["피해액"], labels: ["피해액", "피해 금액"], value: money),
+        Facet(queries: ["예산"], labels: ["예산"], value: money),
+        // A role description alone does not establish compensation.
+        Facet(queries: ["연봉", "salary"], labels: ["연봉", "salary"], value: money),
         Facet(queries: ["몇 권", "몇권"], labels: ["권"], value: #"\d+\s*권"#),
         Facet(queries: refundTerms, labels: refundTerms, value: #"refund|환불"#),
         Facet(queries: ["양도", "transfer"], labels: ["양도", "transfer"], value: #"양도|transfer"#),
@@ -504,6 +1533,23 @@ private struct EvidenceRequest {
     ]
 }
 
+/// How the final summary was produced; retrieval and evidence checks stay local rules.
+public enum GroundedAnswerSummaryPath: Sendable, Equatable {
+    case localRules
+    case appleOnDevice
+    case modelUnavailable
+    case evidenceNotEligible
+    case modelOutputNotUsed
+}
+
+/// Use this classification with DocumentQuestionResult.relatedCandidates.
+public enum AnswerEvidenceDisposition: Sendable {
+    case factualAnswer
+    case relatedOnly
+    case noVerifiedAnswer
+    case sample
+}
+
 public struct GroundedAnswer: Sendable {
     public let state: GroundedAnswerState
     public let title: String
@@ -517,6 +1563,20 @@ public struct GroundedAnswer: Sendable {
     // Only the rule-selected sentence may be rephrased. Exact quotations,
     // alternatives and refusals retain their original presentation.
     internal var rephrasingSource: String? = nil
+
+    public internal(set) var summaryPath: GroundedAnswerSummaryPath = .localRules
+    internal var withheldRelatedCandidate = false
+
+    public var evidenceDisposition: AnswerEvidenceDisposition {
+        if state == .sample { return .sample }
+        if withheldRelatedCandidate { return .relatedOnly }
+        return !factualCitations.isEmpty ? .factualAnswer : .noVerifiedAnswer
+    }
+
+    /// Diagnostic and related snippets never enter the factual citation lane.
+    public var factualCitations: [EvidenceSnippet] {
+        state == .grounded && !withheldRelatedCandidate ? snippets.filter { $0.sourceChunkID != nil } : []
+    }
 }
 
 /// Bounded quotation delivery for literal scalar questions. This is not a
@@ -556,18 +1616,30 @@ struct ExactEvidenceDelivery {
     private let selected: [Unit]
     private let notFound: Bool
     private let invalid: Bool
+    private let restrictSnippetToSelection: Bool
 
-    private init(query: String, sources: [Source], selected: [Unit], notFound: Bool, invalid: Bool = false) {
+    private init(query: String, sources: [Source], selected: [Unit], notFound: Bool, invalid: Bool = false,
+                 restrictSnippetToSelection: Bool = false) {
         self.query = Data(query.utf8)
         self.sources = sources
         self.selected = selected
         self.notFound = notFound
         self.invalid = invalid
+        self.restrictSnippetToSelection = restrictSnippetToSelection
     }
 
     static func prepare(
         query: String, results: [DocumentSearchResult], sourceChunks: [DocumentChunk]
     ) -> ExactEvidenceDelivery? {
+        // An explicitly named product's part code must not fall through
+        // to a neighbouring model in the same retrieved paragraph.
+        if let owner = captures(
+            #"^\s*what\s+filter\s+cartridge\s+code\s+does\s+(?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)\s+take\s*[?？]?\s*$"#, query
+        )?.first ?? captures(
+            #"^\s*what\s+is\s+the\s+filter\s+cartridge\s+code\s+for\s+(?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)\s*[?？]?\s*$"#, query
+        )?.first {
+            return partCode(query: query, owner: owner, results: results, sourceChunks: sourceChunks)
+        }
         // Admit complete scalar queries while keeping conditional and compound queries on the existing path.
         let ratedPowerModel = captures(
             #"^(?:([a-z]{1,12}[-_]?\d{1,6}[a-z]?)\s+rated\s+power|what\s+is\s+the\s+rated\s+power\s+of\s+([a-z]{1,12}[-_]?\d{1,6}[a-z]?))\s*[?？]?\s*$"#,
@@ -725,6 +1797,78 @@ struct ExactEvidenceDelivery {
         return ExactEvidenceDelivery(query: query, sources: sources, selected: selected, notFound: false)
     }
 
+    private static func partCode(
+        query: String, owner: String, results: [DocumentSearchResult], sourceChunks: [DocumentChunk]
+    ) -> ExactEvidenceDelivery {
+        // A complete sentence/row binds the code to one literal owner.
+        // An abbreviated "Y takes CODE" can inherit the cartridge
+        // attribute only in an uninterrupted chain of part statements.
+        func modelKey(_ name: Substring) -> String {
+            name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        }
+        let ownerKey = modelKey(owner[...])
+        let code = #"([a-z][a-z0-9]*(?:[-_][a-z0-9]+)+|[a-z]+[0-9]+[a-z0-9]*)"#
+        let matcher = try! NSRegularExpression(
+            pattern: #"(?im)(?:^|(?<=[.!?])\s+)[ \t]*((?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)(\s+takes\s+(?:(?:the|a)\s+)?filter\s+cartridge\s+|\s+filter\s+cartridge\s+code\s*:\s*|\s+takes\s+)\#(code)(?:\.(?=\s|$)|(?=[ \t]*\r?$)))"#
+        )
+        let wanted = Set(results.map { $0.chunk.id })
+        let originals = Dictionary(grouping: sourceChunks.lazy.filter { wanted.contains($0.id) }, by: \.id)
+        var sources: [Source] = []
+        var selected: [Unit] = []
+        var visited = Set<UUID>()
+        var values = Set<String>()
+        var bytes = 0
+        for result in results where visited.insert(result.chunk.id).inserted {
+            let chunk = result.chunk
+            let body = Data(chunk.body.utf8)
+            bytes += body.count
+            guard bytes <= 65_536,
+                  let copies = originals[chunk.id], copies.count == 1, let original = copies.first,
+                  original.documentID == chunk.documentID,
+                  original.pageNumber == chunk.pageNumber, original.ordinal == chunk.ordinal,
+                  original.sourceLineStart == chunk.sourceLineStart, original.sourceLineEnd == chunk.sourceLineEnd,
+                  (chunk.pageNumber > 0 || chunk.sourceLineRange != nil),
+                  Data(original.body.utf8) == body,
+                  Data(original.title.utf8) == Data(chunk.title.utf8),
+                  Data(original.documentTitle.utf8) == Data(chunk.documentTitle.utf8) else {
+                return ExactEvidenceDelivery(query: query, sources: [], selected: [], notFound: true, invalid: true)
+            }
+            let sourceIndex = sources.count
+            sources.append(Source(id: chunk.id, documentID: chunk.documentID, documentTitle: chunk.documentTitle,
+                                  title: chunk.title, citation: result.citation, body: body))
+            var chainEnd: String.Index?
+            for match in matcher.matches(in: chunk.body, range: NSRange(chunk.body.startIndex..., in: chunk.body)) {
+                guard let quote = Range(match.range(at: 1), in: chunk.body),
+                      let named = Range(match.range(at: 2), in: chunk.body),
+                      let attribute = Range(match.range(at: 3), in: chunk.body),
+                      let part = Range(match.range(at: 4), in: chunk.body) else { continue }
+                let explicit = chunk.body[attribute].trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare("takes") != .orderedSame
+                let fromChain = chainEnd.map {
+                    guard $0 <= quote.lowerBound else { return false }
+                    let gap = chunk.body[$0..<quote.lowerBound]
+                    return gap.allSatisfy(\.isWhitespace) && gap.filter(\.isNewline).count < 2
+                } ?? false
+                let value = String(chunk.body[part])
+                guard (explicit || fromChain), value.utf8.contains(where: { (48...57).contains($0) }) else {
+                    chainEnd = nil
+                    continue
+                }
+                chainEnd = quote.upperBound
+                guard modelKey(chunk.body[named]) == ownerKey else { continue }
+                let folded = value.lowercased()
+                guard values.insert(folded).inserted else { continue }
+                let span = Span(start: chunk.body[..<quote.lowerBound].utf8.count,
+                                end: chunk.body[..<quote.upperBound].utf8.count,
+                                text: String(chunk.body[quote]))
+                selected.append(Unit(source: sourceIndex, spans: [span], context: [], scalarKey: nil,
+                                     focus: value, hasValue: true, rank: [], identity: folded))
+            }
+        }
+        return ExactEvidenceDelivery(query: query, sources: sources, selected: selected, notFound: values.count != 1,
+                                     restrictSnippetToSelection: true)
+    }
+
     // Only compare the same explicit owner, attribute and heading.
     // Unrelated table rows and qualified values remain separate choices.
     var hasConflictingMeasurements: Bool {
@@ -740,6 +1884,8 @@ struct ExactEvidenceDelivery {
         }
         return false
     }
+
+    var mayCheckExplicitLocalAlias: Bool { !invalid && notFound && selected.isEmpty }
 
     func render(query: String, results: [DocumentSearchResult]) -> GroundedAnswer {
         var resultsByID: [UUID: [DocumentSearchResult]] = [:]
@@ -776,8 +1922,11 @@ struct ExactEvidenceDelivery {
             return exactSpans.map(\.text).joined(separator: "\n")
         }
         let ids = Set(selected.map { sources[$0.source].id })
-        let snippets = sources.filter { ids.contains($0.id) }.map { source in
-            EvidenceSnippet(title: source.title, body: String(decoding: source.body, as: UTF8.self),
+        let snippets = sources.enumerated().filter { ids.contains($0.element.id) }.map { index, source in
+            let body = restrictSnippetToSelection
+                ? zip(selected, blocks).filter { $0.0.source == index }.map { $0.1 }.joined(separator: "\n")
+                : String(decoding: source.body, as: UTF8.self)
+            return EvidenceSnippet(title: source.title, body: body,
                             citation: source.citation, sourceChunkID: source.id)
         }
         if notFound || selected.isEmpty {
@@ -1040,6 +2189,11 @@ struct ExactEvidenceDelivery {
 }
 
 enum GroundedAnswerService {
+    static func indexedAliasCandidate(query: String, results: [DocumentSearchResult],
+                                      publications: [UUID: IndexedAliasPublication]) -> IndexedAliasCandidate? {
+        LocalDimensionAlias.indexedCandidate(query: query, results: results, publications: publications)
+    }
+
     static func sample(from response: AssistantResponsePreview) -> GroundedAnswer {
         GroundedAnswer(
             state: .sample,
@@ -1058,7 +2212,10 @@ enum GroundedAnswerService {
         rewrite: QueryRewritePreview,
         results: [DocumentSearchResult],
         documentCount: Int,
-        exactEvidence: ExactEvidenceDelivery? = nil
+        exactEvidence: ExactEvidenceDelivery? = nil,
+        sourceChunks: [DocumentChunk] = [],
+        verifiedIndexedAlias: VerifiedIndexedAliasCandidate? = nil,
+        verifiedOnly: Bool = false
     ) -> GroundedAnswer {
         guard documentCount > 0 else {
             return GroundedAnswer(
@@ -1076,36 +2233,218 @@ enum GroundedAnswerService {
             )
         }
 
+        let requestedQuery = rewrite.originalQuery == query ? rewrite.requestQuery : query
+        if let answer = confirmedEventDetails(query: requestedQuery, results: results) {
+            return answer
+        }
+        if let answer = confirmedRecruitmentDeadline(query: requestedQuery, results: results) {
+            return answer
+        }
+        if let answer = UnqualifiedRangeEvidence.answer(query: requestedQuery, results: results) {
+            return answer
+        }
+
         // A prepared bundle owns its validation/failure state. Never send an
         // invalid bundle through the first-statement legacy path.
         if let exactEvidence {
             if exactEvidence.hasConflictingMeasurements {
                 return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
             }
-            let requestedQuery = rewrite.originalQuery == query ? rewrite.requestQuery : query
-            return exactEvidence.render(query: requestedQuery, results: results)
+            let exact = exactEvidence.render(query: requestedQuery, results: results)
+            if exact.state == .insufficientEvidence, exactEvidence.mayCheckExplicitLocalAlias,
+               let (source, quote) = verifiedIndexedAlias.flatMap({ $0.lookup.language == .ko ? ($0.source, $0.quote) : nil })
+                    ?? LocalDimensionAlias.selectKoreanWidth(query: requestedQuery, results: results, sourceChunks: sourceChunks) {
+                return GroundedAnswer(
+                    state: .grounded, title: title(for: rewrite, topResult: source),
+                    summary: quote, highlights: [], snippets: snippets(from: [source]),
+                    confidenceLabel: "원문 확인", sourceCount: 1,
+                    footerNote: "원문의 같은 구절에서 약어 정의와 측정값을 확인했습니다."
+                )
+            }
+            return exact
         }
 
         guard results.isEmpty == false else {
             return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
         }
+        if let decision = ScopedCoverageIntervalEvidence.answer(query: query, results: results) {
+            return decision
+        }
+        if let decision = englishWarrantyDecision(query: query, results: results,
+                                                  originals: verifiedOnly ? sourceChunks : []) {
+            return decision
+        }
 
+        if let timing = ApplicableTimingEvidence(requestedQuery) {
+            guard let (source, quote) = timing.select(results) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(
+                state: .grounded, title: title(for: rewrite, topResult: source),
+                summary: quote, highlights: [], snippets: snippets(from: [source]),
+                confidenceLabel: rewrite.confidenceLabel, sourceCount: 1,
+                footerNote: "대상과 적용 조건이 같은 시간 규칙을 원문에서 인용했습니다."
+            )
+        }
+        if let report = ReportEvidence(query) {
+            guard let (source, quote) = report.select(results) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(
+                state: .grounded, title: title(for: rewrite, topResult: source),
+                summary: report.summary(quote, source: source), highlights: [], snippets: snippets(from: [source]),
+                confidenceLabel: rewrite.confidenceLabel, sourceCount: 1,
+                footerNote: report.footerNote
+            )
+        }
+        if let duration = EventDurationEvidence(query) {
+            guard let (source, quote) = duration.select(results) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(
+                state: .grounded, title: title(for: rewrite, topResult: source),
+                summary: quote, highlights: [], snippets: snippets(from: [source]),
+                confidenceLabel: rewrite.confidenceLabel, sourceCount: 1,
+                footerNote: "원문에서 해당 활동의 시간을 확인했습니다."
+            )
+        }
+        if let period = ScopedPeriodHeadcount(requestedQuery) {
+            guard let (source, quote) = period.select(results) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(
+                state: .grounded, title: title(for: rewrite, topResult: source),
+                summary: quote, highlights: [], snippets: snippets(from: [source]),
+                confidenceLabel: rewrite.confidenceLabel, sourceCount: 1,
+                footerNote: "해당 기간과 대상이 명시된 인원수를 인용했습니다."
+            )
+        }
+        if let omission = CoverageOmissionEvidence(requestedQuery) {
+            guard documentCount == 1, let (source, quote) = omission.select(results) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(
+                state: .grounded, title: title(for: rewrite, topResult: source),
+                summary: quote, highlights: [], snippets: snippets(from: [source]),
+                confidenceLabel: rewrite.confidenceLabel, sourceCount: 1,
+                footerNote: "원문에 명시된 자료의 범위를 인용했습니다."
+            )
+        }
         let request = EvidenceRequest(query: query, rewrite: rewrite)
+        if verifiedOnly, let sheet = FactSheetEvidence(query) {
+            guard let (hit, quote) = sheet.select(results, originals: sourceChunks) else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+            return GroundedAnswer(state: .grounded, title: title(for: rewrite, topResult: hit),
+                summary: quote, highlights: [], snippets: snippets(from: [hit]),
+                confidenceLabel: "원문 확인", sourceCount: 1, footerNote: "질문에 해당하는 원문 구절을 인용했습니다.")
+        }
+        if verifiedOnly, let encounter = PlannedEncounterCountEvidence(requestedQuery) {
+            if let answer = encounter.answer(ranked: results, originals: sourceChunks) { return answer }
+            return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+        }
+        if verifiedOnly, let minimumPower = ScopedMinimumPowerEvidence(requestedQuery) {
+            if let answer = minimumPower.answer(ranked: results, originals: sourceChunks) { return answer }
+            return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+        }
+        if verifiedOnly, let partition = MonthlyPartitionEvidence(requestedQuery) {
+            if let answer = partition.answer(ranked: results, originals: sourceChunks) { return answer }
+            return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+        }
+        if verifiedOnly, let literal = LiteralPropositionEvidence(requestedQuery) {
+            if literal.isBlockedBySnapshot(sourceChunks) {
+                var refusal = GroundedAnswer(state: .insufficientEvidence, title: "원문의 동일 항목을 확인해 주세요",
+                    summary: "동일한 대상·항목의 값이나 문서 범위가 불확실하여 하나로 확정할 수 없습니다.",
+                    highlights: [], snippets: [], confidenceLabel: "근거 부족", sourceCount: 0,
+                    footerNote: "검색 결과 순위만으로 상충하거나 확인하지 못한 내용을 답으로 정하지 않습니다.")
+                refusal.withheldRelatedCandidate = !results.isEmpty
+                return refusal
+            }
+            if let grounded = literal.grounded(from: results, originals: sourceChunks) {
+                return grounded
+            }
+        }
+        if request.asksLiteralPostalCutoff {
+            // An unscoped mail question must not silently choose one
+            // conflicting rule. Compare every supported retrieved statement,
+            // not just the first selected chunk.
+            var rules: Set<String> = []
+            var sources: Set<UUID> = []
+            for result in results where request.accepts(result.chunk) {
+                for statement in evidenceSegments(from: result.chunk.body)
+                    where request.acceptsStatement(statement, chunk: result.chunk) {
+                    rules.insert(statement.filter { !$0.isWhitespace })
+                    sources.insert(result.chunk.documentID)
+                }
+            }
+            guard rules.count == 1, sources.count == 1 else {
+                return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
+            }
+        }
+        let verifyWarranty = verifiedOnly && request.asksUnscopedWarrantyPeriod
         let candidates = results.lazy.compactMap { result -> (DocumentSearchResult, String)? in
             guard request.accepts(result.chunk) else { return nil }
             var statements = evidenceSegments(from: result.chunk.body)
             if request.requestsMultipleAttributes { statements.append(result.chunk.body) }
             let eligible = statements.filter { request.acceptsStatement($0, chunk: result.chunk) }
+            if verifyWarranty, let literalTerm = eligible.first(where: { request.warrantyMonths(in: $0) != nil }) {
+                return (result, literalTerm)
+            }
             let conditionalAligned = request.conditionalActionStatements(in: eligible)
             let actionAligned = request.methodAlignedStatements(in: conditionalAligned)
             guard let statement = bestSentence(in: actionAligned, matching: request.terms, request: request) else { return nil }
             return (result, statement)
         }
         var iterator = candidates.makeIterator()
-        guard let (selected, firstEvidence) = iterator.next() else {
+        // A shipping interval in a warranty booklet can outrank the warranty
+        // itself. Keep search order intact and select only a ranked literal.
+        let literal = verifyWarranty ? candidates.first { request.warrantyMonths(in: $0.1) != nil } : nil
+        guard let (selected, firstEvidence) = literal ?? iterator.next() else {
+            if let (source, quote) = verifiedIndexedAlias.flatMap({ $0.lookup.language == .en ? ($0.source, $0.quote) : nil })
+                ?? LocalDimensionAlias.select(query: requestedQuery, results: results, sourceChunks: sourceChunks) {
+                return GroundedAnswer(
+                    state: .grounded, title: title(for: rewrite, topResult: source),
+                    summary: quote, highlights: [], snippets: snippets(from: [source]),
+                    confidenceLabel: "원문 확인", sourceCount: 1,
+                    footerNote: "원문의 같은 구절에서 약어 정의와 측정값을 확인했습니다."
+                )
+            }
+            if let hit = ScopedDimensionBullet.select(requestedQuery, results: results, originals: sourceChunks) {
+                return GroundedAnswer(
+                    state: .grounded, title: title(for: rewrite, topResult: hit.source),
+                    summary: hit.quote, highlights: [], snippets: snippets(from: [hit.source]),
+                    confidenceLabel: "원문 확인", sourceCount: 1,
+                    footerNote: "The named layer and thickness are stated in the same original list item."
+                )
+            }
             return insufficientAnswer(query: query, rewrite: rewrite, documentCount: documentCount)
         }
         if request.asksUnscopedWarrantyPeriod, let months = request.warrantyMonths(in: firstEvidence) {
+            if verifiedOnly, let refusal = warrantyCheckFailure(in: sourceChunks, marker: "보증", conflicts: { statement in
+                request.conflictsWithWarranty(months, in: statement)
+            }) {
+                return refusal
+            }
+            // One imported document can contain multiple sections or pages.
+            // Compare literal warranty terms across its retrieved passages,
+            // including other statements in the selected passage.
+            if let conflicting = results.first(where: { result in
+                guard result.chunk.documentID == selected.chunk.documentID, request.accepts(result.chunk) else { return false }
+                return evidenceSegments(from: result.chunk.body).contains { statement in
+                    guard let otherMonths = request.warrantyMonths(in: statement) else { return false }
+                    return otherMonths != months
+                }
+            }) {
+                let sources = conflicting.chunk.id == selected.chunk.id ? [selected] : [selected, conflicting]
+                return GroundedAnswer(
+                    state: .insufficientEvidence,
+                    title: "보증 기간이 서로 다르게 적혀 있습니다",
+                    summary: "같은 문서에 보증 기간이 다르게 적혀 있어 하나를 정할 수 없습니다. 아래 원문의 제품과 적용 조건을 확인해 주세요.",
+                    highlights: [], snippets: snippets(from: sources),
+                    confidenceLabel: "원문 확인 필요", sourceCount: sources.count,
+                    footerNote: "조건을 확인하기 전에는 어느 한 기간을 답으로 정하지 않습니다."
+                )
+            }
             while let (other, statement) = iterator.next() {
                 guard other.chunk.documentID != selected.chunk.documentID,
                       let otherMonths = request.warrantyMonths(in: statement),
@@ -1152,10 +2491,21 @@ enum GroundedAnswerService {
                 )
             }
         }
+        let hasStructuredProof = request.hasStructuredStatementProof(firstEvidence)
+        if verifiedOnly && !hasStructuredProof {
+            // Search stays available, but its nearest excerpt cannot become
+            // the strict answer's summary, citation, or model input.
+            var related = GroundedAnswer(state: .insufficientEvidence, title: "관련 문서는 있지만 답은 확인되지 않았어요",
+                summary: "질문과 관련된 문서를 찾았지만, 원문에서 요청한 사실을 확인하지 못했어요.",
+                highlights: [], snippets: [], confidenceLabel: "관련 결과만", sourceCount: 0,
+                footerNote: "관련 검색 결과는 원문 탐색을 위한 것이며 질문의 답은 아닙니다.")
+            related.withheldRelatedCandidate = true
+            return related
+        }
         let topResults = [selected]
         let sourceCount = 1
 
-        return GroundedAnswer(
+        var answer = GroundedAnswer(
             state: .grounded,
             title: title(for: rewrite, topResult: topResults.first),
             summary: firstEvidence,
@@ -1163,9 +2513,256 @@ enum GroundedAnswerService {
             snippets: snippets(from: topResults),
             confidenceLabel: rewrite.confidenceLabel,
             sourceCount: sourceCount,
-            footerNote: "답변은 위 참고 문단 안에서 확인된 내용만 사용합니다.",
-            rephrasingSource: firstEvidence
+            footerNote: hasStructuredProof ? "답변은 위 참고 문단 안에서 확인된 내용만 사용합니다." : "이 문단은 관련 검색 결과이며, 질문에 대한 검증된 답변은 아닙니다.",
+            rephrasingSource: hasStructuredProof ? firstEvidence : nil
         )
+        // Legacy source payload is kept for older SDK consumers. New
+        // consumers cannot see an unproved excerpt via factualCitations.
+        answer.withheldRelatedCandidate = !hasStructuredProof
+        return answer
+    }
+
+    // An explicit confirmation of a named program's exact deadline must
+    // not promote a month-only notice, a tentative date, or a neighboring row.
+    private static func confirmedRecruitmentDeadline(
+        query: String, results: [DocumentSearchResult]
+    ) -> GroundedAnswer? {
+        let date = #"([12][0-9]{3})년\h*(0?[1-9]|1[0-2])월\h*(0?[1-9]|[12][0-9]|3[01])일"#
+        let question = #"^\h*([가-힣A-Za-z0-9][가-힣A-Za-z0-9 .·&-]{1,79}?)(?:의)?\h+모집\h+마감(?:일)?(?:은|이)\h+"#
+            + date + #"(?:로|으로)\h+확정(?:이야|인가요|입니까)[?？]\h*$"#
+        func capture(_ pattern: String, _ input: String) -> [[String]] {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+            return regex.matches(in: input, range: NSRange(input.startIndex..., in: input)).map { match in
+                (0..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: input).map { String(input[$0]) } }
+            }
+        }
+        guard let request = capture(question, query).first, request.count == 5 else { return nil }
+        func calendarKey(_ parts: ArraySlice<String>) -> String? {
+            let values = parts.compactMap(Int.init)
+            guard values.count == 3, DateComponents(year: values[0], month: values[1], day: values[2])
+                .isValidDate(in: Calendar(identifier: .gregorian)) else { return nil }
+            return values.map(String.init).joined(separator: "-")
+        }
+
+        let name = NSRegularExpression.escapedPattern(for: request[1])
+        let declaration = #"(?m)^\h*"# + name
+            + #"(?:의)?\h+모집\h+마감(?:일)?(?:은|이)\h+"# + date
+            + #"(?:로|으로)\h+확정(?:되었습니다|됐습니다|되었다|됐다)[.。]?\h*$"#
+        var facts: [String: (DocumentSearchResult, String)] = [:]
+        for result in results {
+            for fields in capture(declaration, result.chunk.body) where fields.count == 4 {
+                if let key = calendarKey(fields.dropFirst()), facts[key] == nil {
+                    facts[key] = (result, fields[0].trimmingCharacters(in: .whitespaces))
+                }
+            }
+        }
+        guard facts.count == 1, let wanted = calendarKey(request.dropFirst(2)),
+              let (source, quote) = facts[wanted] else {
+            return GroundedAnswer(state: .insufficientEvidence, title: "확정 모집 마감일을 확인하지 못했습니다",
+                summary: "검색된 원문에서 이 사업의 모집 마감이 질문에 나온 날짜로 확정됐는지 확인할 수 없습니다.",
+                highlights: [], snippets: [], confidenceLabel: "근거 부족", sourceCount: 0,
+                footerNote: "예정 월이나 다른 사업의 날짜는 확정일로 인용하지 않습니다.")
+        }
+        return GroundedAnswer(state: .grounded, title: "확정 모집 마감일", summary: quote,
+            highlights: [], snippets: snippets(from: [source]), confidenceLabel: "원문 확인", sourceCount: 1,
+            footerNote: "같은 사업과 마감일이 명시된 원문을 인용했습니다.")
+    }
+
+    // This exact two-field intent opts out of the generic ranked-passage answer.
+    // A flattened schedule, a provisional date, or separate rows cannot confirm
+    // both fields for the named event. Leave those pages in search results.
+    private static func confirmedEventDetails(
+        query: String, results: [DocumentSearchResult]
+    ) -> GroundedAnswer? {
+        let intent = #"^\s*(?:이\s+자료에서\s+)?([가-힣A-Za-z0-9][가-힣A-Za-z0-9 .·&-]{1,79}?)의\s+확정\s+도시와\s+(?:정확한\s+)?개최일(?:을|이)\s+(?:알려\s*줘(?:요)?|알려\s*주세요|언제(?:인가요|입니까))(?:[.!?？。])?\s*$"#
+        guard let filter = try? NSRegularExpression(pattern: intent),
+              let hit = filter.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+              let nameRange = Range(hit.range(at: 1), in: query) else { return nil }
+        let name = NSRegularExpression.escapedPattern(for: String(query[nameRange]))
+        let pattern = #"(?m)^\h*"# + name
+            + #"의\h+확정\h+개최\h+도시는\h+([가-힣]{2,15}|[A-Za-z]{2,30})이고,?\h+(?:확정\h+)?개최일은\h+([12][0-9]{3})년\h*(0?[1-9]|1[0-2])월\h*(0?[1-9]|[12][0-9]|3[01])일(?:입니다|이다)[.。]?\h*$"#
+        let declaration = try? NSRegularExpression(pattern: pattern)
+        let calendar = Calendar(identifier: .gregorian)
+        var verified: [String: (DocumentSearchResult, String)] = [:]
+        for result in results {
+            let body = result.chunk.body
+            for line in declaration?.matches(in: body, range: NSRange(body.startIndex..., in: body)) ?? [] {
+                let fields = (0...4).compactMap { Range(line.range(at: $0), in: body).map { String(body[$0]) } }
+                guard fields.count == 5,
+                      !["미정", "미확정", "미공개", "협의중", "검토중", "추후안내", "추후공지", "비공개", "미발표"].contains(fields[1]),
+                      let year = Int(fields[2]), let month = Int(fields[3]), let day = Int(fields[4]) else { continue }
+                let components = DateComponents(year: year, month: month, day: day)
+                guard components.isValidDate(in: calendar) else { continue }
+                let key = "\(fields[1].lowercased())|\(year)-\(month)-\(day)"
+                if verified[key] == nil {
+                    verified[key] = (result, fields[0].trimmingCharacters(in: .whitespaces))
+                }
+            }
+        }
+        guard verified.count == 1, let (result, quote) = verified.values.first else {
+            return GroundedAnswer(
+                state: .insufficientEvidence, title: "확정 개최 정보를 확인하지 못했습니다",
+                summary: "검색된 원문에서 같은 행사의 확정 도시와 정확한 개최일을 함께 확인할 수 없습니다.",
+                highlights: [], snippets: [], confidenceLabel: "근거 부족", sourceCount: 0,
+                footerNote: "비슷한 행사나 예정 정보를 확정 답변으로 사용하지 않습니다."
+            )
+        }
+        return GroundedAnswer(
+            state: .grounded, title: "확정 개최 정보", summary: quote,
+            highlights: [], snippets: snippets(from: [result]), confidenceLabel: "원문 확인", sourceCount: 1,
+            footerNote: "도시와 개최일이 모두 적힌 원문을 인용했습니다."
+        )
+    }
+
+    // Retrieval limits presentation, not a contradiction check. Unranked
+    // statements can veto a verified answer but never supply its citation.
+    private static func warrantyCheckFailure(in originals: [DocumentChunk], marker: String,
+                                             conflicts: (String) -> Bool) -> GroundedAnswer? {
+        func overLimit() -> GroundedAnswer {
+            let english = marker == "warranty"
+            return GroundedAnswer(state: .insufficientEvidence,
+                title: english ? "Narrow the warranty search" : "보증 기간 검색 범위를 좁혀 주세요",
+                summary: english
+                    ? "Too much text to check all terms. Substitute your file name in this question. Using \"filename.txt\", what is the warranty period?"
+                    : "검색 범위가 넓어 모든 조건을 대조하지 못했습니다. 실제 파일명으로 질문해 주세요. 예) \"파일명.txt\"에서 보증 기간은 몇 년인가요?",
+                highlights: [], snippets: [], confidenceLabel: english ? "Incomplete check" : "검증 미완료", sourceCount: 0,
+                footerNote: english ? "Check the original for exceptions." : "원문에서 예외 조건을 확인하세요.")
+        }
+        guard originals.count <= 1200 else { return overLimit() }
+        var remaining = 1_048_576
+        for chunk in originals {
+            remaining -= chunk.body.utf8.count
+            guard remaining >= 0 else { return overLimit() }
+            guard chunk.body.localizedCaseInsensitiveContains(marker) else { continue }
+            if evidenceSegments(from: chunk.body, minimumLength: 1).contains(where: conflicts) { return warrantyRefusal() }
+            if chunk.body.contains(where: \.isNewline) {
+                for line in chunk.body.components(separatedBy: .newlines)
+                    where evidenceSegments(from: line, minimumLength: 1).contains(where: conflicts) { return warrantyRefusal() }
+            }
+        }
+        return nil
+    }
+
+    private static func warrantyRefusal() -> GroundedAnswer {
+        GroundedAnswer(state: .insufficientEvidence, title: "보증 기간 확인 필요",
+            summary: "검색 범위에서 보증 기간을 하나로 확인할 수 없습니다. 문서 이름이나 제품명을 지정해 주세요.",
+            highlights: [], snippets: [], confidenceLabel: "근거 부족", sourceCount: 0,
+            footerNote: "검색 순위로 적용할 기간을 결정하지 않습니다.")
+    }
+
+    // Only literal English warranty periods with a comparable owner and
+    // start event. Do not resolve authority from rank, revision number, or
+    // printed page order. Conditional and supersession prose need a reader.
+    private static func englishWarrantyDecision(query: String, results: [DocumentSearchResult],
+                                                originals: [DocumentChunk]) -> GroundedAnswer? {
+        guard query.localizedCaseInsensitiveContains("warranty") else { return nil }
+        let namedQuery = try! NSRegularExpression(
+            pattern: #"(?i)^\s*what\s+is\s+the\s+warranty\s+(?:period|duration)\s+for\s+(?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)\s*[?]?\s*$"#
+        )
+        let isUnscoped = query.range(
+            of: #"(?i)^\s*(?:how\s+many\s+(?:years|months)\s+is\s+the\s+warranty\s+(?:period|duration)|what\s+is\s+the\s+warranty\s+(?:period|duration))\s*[?]?\s*$"#,
+            options: .regularExpression
+        ) != nil
+        func key(_ text: Substring) -> String {
+            text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        }
+        var owner = namedQuery.firstMatch(in: query, range: NSRange(query.startIndex..., in: query))
+            .flatMap { Range($0.range(at: 1), in: query) }.map { key(query[$0]) }
+        if !originals.isEmpty, owner == nil, !isUnscoped,
+           let pattern = try? NSRegularExpression(pattern: #"(?i)^\s*what\s+is\s+the\s+([a-z0-9][a-z0-9 _-]{0,63}?)\s+warranty\s+(?:period|duration)\s*\??\s*$"#),
+           let match = pattern.firstMatch(in: query, range: NSRange(query.startIndex..., in: query)),
+           let subject = Range(match.range(at: 1), in: query) {
+            owner = key(query[subject])
+        }
+        guard isUnscoped || owner != nil else { return nil }
+        let qualifier = originals.isEmpty ? #"\s+(?:period|duration)"# : #"\b(?:\s+(?:period|duration))?"#
+        let duration = #"\s*(?::|is\s+|lasts\s+)\s*([0-9]{1,4})\s*(years?|months?)(?:\s+from\s+(?:the\s+date\s+of\s+)?(purchase|installation|delivery))?\.?\s*$"#
+        let subjectFirst = #"(?i)^\s*(?:(?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)(?:\s*:\s*|\s+))?warranty"# + qualifier
+        let warrantyFirst = #"(?i)^\s*(?:the\s+)?warranty"# + qualifier + #"\s+for\s+(?:the\s+)?([a-z0-9][a-z0-9 _-]{0,63}?)\s+"#
+        let statementPattern = try! NSRegularExpression(pattern: subjectFirst + duration)
+        let forModel = originals.isEmpty ? nil : try! NSRegularExpression(pattern: warrantyFirst + duration)
+        // A quantified term with extra conditions or a different unit can veto
+        // a verified period, but never supply one. Compare the entire model name.
+        let quantified = #"\s*(?::|is\s+|lasts\s+)\s*[0-9]{1,4}\s*(?:years?|months?|weeks?|days?)\b"#
+        let possibleExceptions = originals.isEmpty ? [] : [subjectFirst, warrantyFirst].map {
+            try! NSRegularExpression(pattern: $0 + quantified)
+        }
+        func parse(_ statement: String) -> (owner: String, start: String, months: Int)? {
+            let range = NSRange(statement.startIndex..., in: statement)
+            guard let match = statementPattern.firstMatch(in: statement, range: range)
+                    ?? forModel?.firstMatch(in: statement, range: range),
+                  let amount = Range(match.range(at: 2), in: statement), let count = Int(statement[amount]),
+                  let unit = Range(match.range(at: 3), in: statement) else { return nil }
+            let subject = Range(match.range(at: 1), in: statement).map { key(statement[$0]) } ?? ""
+            let start = Range(match.range(at: 4), in: statement).map { key(statement[$0]) } ?? ""
+            return (subject, start, key(statement[unit]).hasPrefix("year") ? count * 12 : count)
+        }
+        struct Scope: Hashable { let document: UUID; let owner: String; let start: String }
+        struct Term {
+            let scope: Scope
+            let months: Int
+            let quote: String
+            let result: DocumentSearchResult
+        }
+        var terms: [Term] = []
+        for result in results {
+            let body = result.chunk.body
+            // PDF text may put a title/header on its own physical line.
+            let strings = evidenceSegments(from: body) + body.components(separatedBy: .newlines)
+                .flatMap { evidenceSegments(from: $0) }
+            for statement in strings {
+                guard let parsed = parse(statement) else { continue }
+                let scope = Scope(document: result.chunk.documentID, owner: parsed.owner, start: parsed.start)
+                terms.append(Term(scope: scope, months: parsed.months,
+                                  quote: statement, result: result))
+            }
+        }
+        let eligible = terms.filter { owner == nil || $0.scope.owner == owner }
+        let buckets = Dictionary(grouping: eligible, by: \.scope)
+        var visited = Set<Scope>()
+        var conflicting: [Term] = []
+        for term in eligible where visited.insert(term.scope).inserted {
+            let group = buckets[term.scope] ?? []
+            if Set(group.map(\.months)).count > 1 {
+                var durations = Set<Int>()
+                conflicting += group.sorted { $0.months < $1.months }.filter { durations.insert($0.months).inserted }
+            }
+        }
+        if !conflicting.isEmpty {
+            var seen = Set<UUID>()
+            let sources = conflicting.map(\.result).filter { seen.insert($0.chunk.id).inserted }
+            return GroundedAnswer(state: .insufficientEvidence,
+                title: "Conflicting warranty periods",
+                summary: "The retrieved passages give different periods for the same stated scope. I can't choose one without a governing source.\n\n"
+                    + conflicting.map(\.quote).joined(separator: "\n"),
+                highlights: [], snippets: snippets(from: sources), confidenceLabel: "Check both sources",
+                sourceCount: sources.count, footerNote: "Retrieval rank and page order do not establish precedence.")
+        }
+        if let first = eligible.first, let refusal = warrantyCheckFailure(in: originals, marker: "warranty", conflicts: { statement in
+            if let other = parse(statement) {
+                guard owner == nil || other.owner == owner else { return false }
+                return other.months != first.months || other.start != first.scope.start
+            }
+            let range = NSRange(statement.startIndex..., in: statement)
+            for pattern in possibleExceptions {
+                guard let match = pattern.firstMatch(in: statement, range: range) else { continue }
+                let subject = Range(match.range(at: 1), in: statement).map { key(statement[$0]) } ?? ""
+                if owner == nil || subject == owner { return true }
+            }
+            return false
+        }) { return refusal }
+        guard owner != nil else { return nil }
+        if let term = eligible.first, Set(eligible.map(\.months)).count == 1 {
+            return GroundedAnswer(state: .grounded, title: "Warranty period", summary: term.quote,
+                highlights: [], snippets: [EvidenceSnippet(title: term.result.chunk.title, body: term.quote,
+                    citation: term.result.citation, sourceChunkID: term.result.chunk.id)],
+                confidenceLabel: "Quoted source", sourceCount: 1, footerNote: "This is the period stated for the requested model.")
+        }
+        guard !terms.isEmpty else { return nil }
+        return GroundedAnswer(state: .insufficientEvidence, title: "Warranty scope not resolved",
+            summary: "The retrieved passages do not establish one warranty period for the requested model.",
+            highlights: [], snippets: [], confidenceLabel: "Check model and conditions", sourceCount: 0,
+            footerNote: "Another model's terms do not apply to the model in the question.")
     }
 
     private static func insufficientAnswer(
@@ -1303,7 +2900,7 @@ enum GroundedAnswerService {
         return score
     }
 
-    private static func evidenceSegments(from text: String) -> [String] {
+    private static func evidenceSegments(from text: String, minimumLength: Int = 13) -> [String] {
         let sentenceSeparated = text.replacingOccurrences(
             of: #"(?<=[.!?])\s+"#,
             with: "\u{001F}",
@@ -1311,7 +2908,7 @@ enum GroundedAnswerService {
         )
         return sentenceSeparated.components(separatedBy: "\u{001F}")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.count > 12 }
+            .filter { $0.count >= minimumLength }
     }
 
     private static func sentence(

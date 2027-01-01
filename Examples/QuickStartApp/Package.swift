@@ -11,8 +11,9 @@ let package = Package(
             name: "AgentDocDemo",
             dependencies: [.product(name: "AgentDocCore", package: "AgentDocCore")],
             path: ".",
-            exclude: ["preview.png"],
+            exclude: ["preview.png", "Tests"],
             sources: ["QuickStartApp.swift", "ContentView.swift"]
-        )
+        ),
+        .testTarget(name: "AgentDocDemoTests", dependencies: ["AgentDocDemo"], path: "Tests")
     ]
 )

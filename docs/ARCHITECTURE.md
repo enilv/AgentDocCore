@@ -354,17 +354,23 @@ a fixed case set so quality is measured, not guessed.
   come from chunk text, so a long or repetitive one paid a huge
   pattern compile per fact and could backtrack over repetitive
   text.
-- **Stored originals follow their document.** `AgentDocLibrary`
-  deletes the stored file when its document is removed (unless
-  another document still references the same name), restores the
-  document and its chunks if that deletion fails so removal can be
-  retried, and removes the copied PDF when an import fails while
-  registering. A removed or never-registered document therefore
-  leaves no orphaned original on disk. Text imports store their
-  original the same way (`DocumentImportService.writeStoredText`,
-  validated name, no overwrite, atomic write, removed if
-  registering fails), so a text document's stored filename always
-  names a real file for original-text lookup and quality checks.
+- **Stored originals and removal.** The facade checks ownership before
+  touching the shared index. Concurrent removals of one ID share one
+  operation. After index removal it drops the in-process ranking cache,
+  invalidates pending questions and attempts to delete the last reference
+  to the stored copy. If deletion fails, the facade attempts to register
+  the same document and chunks again. In persistent mode it first verifies
+  the original. A failed check keeps the entry out of search.
+
+  If both deletion and reindexing fail, a separate in-memory record
+  retains the ID and filename for a deletion retry. Failed PDF and TXT
+  registration uses the same path when cleanup fails. These records
+  participate in name disambiguation but have no published chunks,
+  index hits or original-page access. A session catalog loses this retry
+  state at termination even though files can remain. With opt-in storage,
+  reopening checks durable records and pending markers. An interrupted
+  private copy with a valid marker can return as a non-searchable entry
+  for explicit removal. Refresh the document list after a failure.
   An original-source request (`OriginalTextService` /
   `OriginalPDFService` `isCurrent`) resolves its document and chunk
   IDs first-occurrence-wins, the rule `source(for:)` and search
@@ -379,14 +385,11 @@ a fixed case set so quality is measured, not guessed.
   and the expected body once with the separator bytes included.
 - **Chunks describe the stored copy.** PDF import validates the
   source, copies it into stored documents, and builds the payload
-  from that copy (`DocumentImportService.payload(fromStoredCopyAt:)`),
-  not from the source document: the source can change between
-  validation and copying, and citations reopen the stored original,
-  so the chunks must describe it. A copy that cannot be read back
-  is removed instead of left as an unreferenced original, and
-  reprocessing a stored PDF goes through the same helper and gates
-  (validity, lock, page count), so both paths agree on what a
-  stored original may contain.
+  from that copy. The input can change between validation and copying.
+  If extraction fails, cleanup can also fail. In persistent mode a
+  remaining copy is available for a removal retry. Reopening extracts
+  the PDF from checksum-verified bytes. Import and restoration share
+  the same validity, lock and page-count checks.
 - **Version floor.** iOS/macOS 26 and Swift 6.2 tools, aligned with Apple
   Intelligence requirements. No earlier-OS compatibility is kept; the
   Foundation Models backend is availability-gated at runtime and the
@@ -397,7 +400,9 @@ a fixed case set so quality is measured, not guessed.
   step-3 Swift block, then links these sources against the local
   library for iOS Simulator and macOS. The example limits text reads to
   the allowed bytes plus one, serializes actions and clears answers on
-  edits and removal. A matching text-import sample runs in
+  edits and removal. The demo tracks its sample by document ID, hides
+  duplicate sample imports and enables questions only for searchable
+  content. Buttons and keyboard submission share one action. A matching text-import sample runs in
   `ReadmeSamples` in the test target (with an isolated index and document cleanup); the README's package-dependency,
   `importPDF(at:)`, and backend snippets are illustrative and are not
   compiled by that test. `AgentDocLibrary` is `@MainActor`-isolated, so
@@ -418,6 +423,24 @@ restrictions remain verbatim. The deterministic suite covers fallback and reject
 a model. Simulator generation tests API behavior, not phone performance.
 
 ## Quality evaluation
+
+### Frozen public API check
+
+`swift test --filter FrozenOfflineTests` generates two two-page PDFs per
+language from the separately authored, SHA-256 pinned `offline-v1.json`.
+Each language uses a separate library and similar model IDs. PDFKit text
+must equal the supplied page before scoring. The first four answerable
+cases per language have one expected full page each. The other two require
+refusal without a factual source. The test reports literal summary equality
+and uses the same full-quotation check as SearchQualityTests for answer
+content. It checks citation ID against retrieval, document UUID against
+import, physical page, displayed citation and complete text against the
+fixture. A missing citation fails coverage, even when wrong citations are
+zero. This is a small, synthetic, rules-only set authored for this SDK.
+It does not measure general accuracy, OCR, model generation or a host app.
+Keep v1 unchanged and create a new version for future unseen cases.
+
+### Search regression suites
 
 `SearchQualityTests` reuses two public synthetic suites (113 and 16
 questions), seven condition and conflict cases, 15 community questions
@@ -446,6 +469,12 @@ It prints failures by family and variant. Guarding all measured successes
 prevents an aggregate gain from hiding a regression. Fresh unseen queries
 are needed to evaluate generalization. Korean colloquial phrases add
 search terms. A bounded extension bonus helps rank renewal passages.
+Korean service charge aliases share a vocabulary for query expansion,
+evidence matching and rephrasing. A recognized fee needs a matching
+label and an amount or explicit free/waived wording in a clause.
+For recognized Korean free repair questions, the clause must explicitly
+describe the repair as paid or free. A warranty term alone does not
+establish eligibility. Recognized warranty restrictions remain verbatim.
 Answer selection narrows duration and fee evidence to the requested
 action or charge. English refund questions can bind a single noun before
 “deposit” to the refund clause. Multi-word ownership, pronoun resolution
@@ -474,22 +503,23 @@ identifiers when displaying answers and clear stale results after removal.
 
 ## Privacy boundary
 
-The core has no network code, no accounts, and no analytics. Documents,
-indexes, and answers stay on the device. Anything that would change that
-belongs in the product layer, not here. The default search index file
+The built-in paths have no network code, accounts or analytics.
+`askVerified` uses local rules. A custom backend supplied to `ask` can
+receive the query and original chunks, so its data handling is part of
+the host's privacy boundary. The host also owns copies of returned
+answers, previews and citations. Discard these after deletion. Logical
+removal does not guarantee physical erasure of SQLite or filesystem
+data. The default search index file
 lives under Application Support (`SearchIndex/agentdoc-search.sqlite`)
 and is created without an explicit file-protection attribute, so it
 relies on the app sandbox and the platform default protection class;
 whether the core should request a stronger class itself is an open
 decision to settle before publishing, not a settled property.
 
-That claim is auditable in the tree: `Package.swift` declares no
-dependencies, and the 22 library sources import only Foundation,
-PDFKit, CryptoKit, OSLog, SQLite3, FoundationModels
-(availability-gated), and Darwin/Glibc for C math — no networking,
-account, analytics, or advertising framework, and no
-`URLSession`-style loading. The only log lines carry import phase
-and page/chunk counts, never document text or titles.
+`Package.swift` declares no external dependencies. The SDK uses system
+frameworks including PDFKit, SQLite3, NaturalLanguage and FoundationModels.
+Import diagnostics log phase and page/chunk counts or a fixed error message.
+The command-line examples print synthetic answers and evidence for developers.
 
 The open-source tree itself is gated by `scripts/scan-secrets.sh`
 (pre-commit hook and CI): no emails, absolute home paths, ad

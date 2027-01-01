@@ -77,6 +77,11 @@ nonisolated enum OriginalTextService {
             }
             data.append(part)
         }
+        return try lines(in: data, source: source)
+    }
+
+    static func lines(in data: Data, source: OriginalTextRequest) throws -> [String] {
+        try Task.checkCancellation()
         let lines = try PlainTextImportAdapter.decode(data)
         guard source.lineStart > 0, source.lineEnd >= source.lineStart, source.lineEnd <= lines.count,
               storedLinesMatch(lines[(source.lineStart - 1)..<source.lineEnd],

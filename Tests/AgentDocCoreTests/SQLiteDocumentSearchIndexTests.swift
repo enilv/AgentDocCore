@@ -8,6 +8,19 @@ import XCTest
 /// (a trap on the duplicate key, and a prepare failure that silently
 /// fell back to in-memory search) instead of returning FTS results.
 final class SQLiteDocumentSearchIndexTests: XCTestCase {
+    func testPersistentCatalogUsesOnePathForSystemAliases() throws {
+        for (input, expected) in [
+            ("/var/folders/home", "/private/var/folders/home"),
+            ("/tmp/home", "/private/tmp/home"),
+            ("/private/var/mobile/home", "/private/var/mobile/home"),
+            ("/variant/tmp/home", "/variant/tmp/home")
+        ] {
+            let parent = URL(fileURLWithPath: input, isDirectory: true)
+            let catalog = try PersistentDocumentStore.directory(in: parent)
+            XCTAssertEqual(catalog.deletingLastPathComponent().path, expected)
+        }
+    }
+
     private func makeIndex() throws -> (SQLiteDocumentSearchIndex, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("agentdoccore-index-test-\(UUID().uuidString)",
@@ -133,6 +146,26 @@ final class SQLiteDocumentSearchIndexTests: XCTestCase {
         XCTAssertEqual(results.first?.chunk.body,
                        "The warranty period is two years.")
         XCTAssertEqual(results.first?.sourceLabel, "SQLite FTS")
+    }
+
+    @MainActor
+    func testPrecommitFailureRestoresPreviousRows() throws {
+        let (index, _) = try makeIndex()
+        let id = UUID()
+        let previous = makeChunk(documentID: id, body: "Published warranty")
+        let proposed = makeChunk(documentID: id, body: "Rejected replacement")
+        try index.replaceDocument(id: id, chunks: [previous])
+        XCTAssertThrowsError(try index.replaceDocument(id: id, chunks: [proposed]) {
+            throw AgentDocPersistenceError.originalMismatch
+        }) { error in
+            guard case AgentDocPersistenceError.originalMismatch = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        let results = index.search(query: "warranty", in: [previous])
+        XCTAssertEqual(results.first?.sourceLabel, "SQLite FTS")
+        XCTAssertEqual(results.first?.chunk.id, previous.id)
+        XCTAssertEqual(index.status().indexedChunkCount, 1)
     }
 
     func testReplaceDocumentRejectsDuplicateChunkIDs() throws {

@@ -5,6 +5,124 @@ import Darwin
 import Glibc
 #endif
 
+/// Lexical proximity only. Carry a header across a chunk boundary only
+/// through uninterrupted numeric rows on the same physical page.
+struct TableSearchContext {
+    let title: String
+    let row: String
+    let unit: String
+    let measure: String?
+    let span: String?
+    let year: String
+
+    init?(_ query: String) {
+        guard query.utf8.count <= 320, query.localizedCaseInsensitiveContains("table ") else { return nil }
+        let q = query.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let groups = AnnotatedPageEvidence.groups
+        guard let m = groups(#"^(?:(?:in|according to) table ([1-9]\d?), )?(.+?)(?: according to table ([1-9]\d?))?\??$"#, q),
+              m[1].isEmpty != m[3].isEmpty else { return nil }
+        title = "table " + m[1] + m[3] + ":"
+        if let a = groups(#"^how many (thousand|million|billion) ([a-z -]{2,45}) were there (?:in|on) ([a-z -]{2,70}) in ([12]\d{3}(?:/\d{2})?)$"#, m[2]) {
+            unit = a[1]
+            measure = a[2]
+            row = a[3]
+            year = a[4]
+            span = nil
+        } else if let a = groups(#"^how much was ([a-z -]{2,70}) from ([a-z]+ to [a-z]+) ([12]\d{3}) in ((?:thousand|million|billion) [a-z]+)$"#, m[2]) {
+            row = a[1]
+            span = a[2]
+            year = a[3]
+            unit = a[4]
+            measure = nil
+        } else { return nil }
+    }
+
+    func matches(_ body: String) -> Bool {
+        guard body.utf8.count <= 16384 else { return false }
+        let lines = body.lowercased().split(whereSeparator: \.isNewline).map {
+            $0.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        guard let h = lines.firstIndex(where: { $0.hasPrefix(title) }) else { return false }
+        var header = ""
+        for line in lines[h...].prefix(32) {
+            if line.hasPrefix(row + " ") {
+                let values = line.dropFirst(row.count + 1)
+                guard values.first?.isNumber == true || values.hasPrefix("of which: "),
+                      values.split(separator: " ").filter({ $0.first?.isNumber == true }).count >= 2
+                else { return false }
+                if let measure {
+                    // The prior year may also occur in a comparative caption.
+                    return header.contains(" " + measure + " ")
+                        && header.range(of: #"(?:^| )"# + year + #" (?:figures? |values? |totals? )?\((?:"# + unit.prefix(1) + "=)?" + unit + #"s?\)"#,
+                                        options: .regularExpression) != nil
+                }
+                guard let span else { return false }
+                return header.contains(" " + span + " ") && header.contains("(" + unit + ")")
+                    && header.contains(" " + year + " ")
+            }
+            if line.hasPrefix("table ") && !line.hasPrefix(title) { return false }
+            header += (header.isEmpty ? " " : "") + line + " "
+        }
+        return false
+    }
+
+    func continuations(_ chunks: [DocumentChunk]) -> [UUID: String] {
+        guard measure != nil, chunks.count <= 2048 else { return [:] }
+        var result = [UUID: String]()
+        for doc in Dictionary(grouping: chunks, by: \.documentID).values {
+            let ordered = doc.sorted { $0.ordinal < $1.ordinal }
+            for (a, b) in zip(ordered, ordered.dropFirst()) {
+                guard a.pageNumber > 0, a.pageNumber == b.pageNumber,
+                      a.ordinal < Int.max, a.ordinal + 1 == b.ordinal,
+                      a.body.utf8.count + b.body.utf8.count <= 16384,
+                      a.body.contains(":"), b.body.lowercased().contains(row) else { continue }
+                let lines = a.body.lowercased().split(whereSeparator: \.isNewline)
+                guard let start = lines.lastIndex(where: { $0.hasPrefix("table ") }),
+                      lines[start].hasPrefix(title), lines.last?.hasSuffix("%") == true else { continue }
+                let rows = b.body.lowercased().split(whereSeparator: \.isNewline).prefix { $0.hasSuffix("%") }
+                guard let target = rows.first(where: { $0.hasPrefix(row + " ") }),
+                      !lines.contains(where: { $0.hasPrefix(row + " ") }),
+                      matches(a.body + "\n" + target) else { continue }
+                let heading = lines[start...].prefix { !$0.hasSuffix("%") }.joined(separator: " ")
+                result[b.id] = SearchTextNormalizer.normalize(heading)
+            }
+        }
+        return result
+    }
+}
+
+/// Preserve explicit locators as phrases alongside the ordinary tokenized
+/// query. Use the same corpus IDF as other terms, once per locator. Only a
+/// direct hit can enter the ranking; a heading is not evidence for an answer.
+private struct TableLocators {
+    let weights: [UUID: Double]
+
+    init?(table: String, year: String, chunks: [DocumentChunk], headers: [UUID: String]) {
+        guard chunks.count <= 2048, year.contains("/") || year.contains("-") else { return nil }
+        var scores = [UUID: Double]()
+        // A comparison in prose is not the reporting axis. Count the date
+        // as a locator only on a numeric row or a labeled scale line.
+        let axis = NSRegularExpression.escapedPattern(for: year)
+            + #"[ \t]+(?:[+-]?\d[\d,.]*[ \t]+[+-]?\d|(?:figures?|values?|totals?)[ \t]+\()"#
+        for pattern in [NSRegularExpression.escapedPattern(for: table), axis] {
+            guard let regex = try? NSRegularExpression(pattern: #"(?m)^[ \t]*"# + pattern,
+                                                        options: .caseInsensitive) else { return nil }
+            var hits = Set<UUID>()
+            for chunk in chunks where chunk.body.utf8.count <= 16384 {
+                let text = chunk.body
+                if headers[chunk.id] != nil ||
+                    regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+                    hits.insert(chunk.id)
+                }
+            }
+            let rarity = log(1 + (Double(chunks.count - hits.count) + 0.5) / (Double(hits.count) + 0.5))
+            for id in hits { scores[id, default: 0] += 3 * rarity }
+        }
+        weights = scores
+    }
+}
+
+
 public struct DocumentSearchResult: Identifiable, Sendable {
     public let id = UUID()
     public let chunk: DocumentChunk
@@ -289,11 +407,19 @@ enum DocumentSearchService {
         let scoringTerms = preparedTerms.map { (term: $0, needle: needles[$0.key]!, statistics: termStatistics[$0.key]!) }
         let asksForExtension = rewrite.primaryTerms.contains("연장")
         let specification = RequestedSpecification(query: rewrite.requestQuery)
+        let tableContext = TableSearchContext(rewrite.requestQuery)
+        let fiscal = FiscalTableAmount(rewrite.requestQuery.lowercased())
+        let splitHeaders = fiscal?.splitHeaders(population) ?? tableContext?.continuations(population) ?? [:]
+        let locators = (tableContext?.title ?? fiscal?.title).flatMap {
+            TableLocators(table: $0, year: tableContext?.year ?? fiscal?.year ?? "",
+                          chunks: population, headers: splitHeaders)
+        }
+        let prefersData = NumericSearchDirectoryPolicy.prefersData(in: rewrite.requestQuery)
         // Score each chunk ID once (first occurrence), matching the FTS
         // path; a repeated ID must not return the same citation twice.
         var scoredIDs = Set<UUID>()
         let uniqueChunks = chunks.filter { scoredIDs.insert($0.id).inserted }
-        let scoredResults = uniqueChunks.compactMap { chunk -> DocumentSearchResult? in
+        let scoredResults = uniqueChunks.compactMap { chunk -> (result: DocumentSearchResult, directory: Bool)? in
             let id = chunk.id
             let cachedRow = corpus.rows[id]
             let row = cachedRow ?? CorpusRow(CorpusKey(id: id, documentID: chunk.documentID,
@@ -307,6 +433,7 @@ enum DocumentSearchService {
             guard modelTests.allSatisfy({ $0.matches(contextRow, id: id, corpus: corpus, cacheable: contextCacheable) }),
                   rewrite.requiredTerms.isEmpty || requiredTests.contains(where: { $0.matches(contextRow, id: id, corpus: corpus, cacheable: contextCacheable) }) else { return nil }
             var score = 0.0
+            var headingScore = 0.0
             var matchedTerms = Set<String>()
             let length = Double(row.bytes.count) / corpus.averageLength
 
@@ -318,6 +445,11 @@ enum DocumentSearchService {
                         : (byteMatchCount(needle, in: row.titleBytes, limit: 1) > 0 || byteMatchCount(needle, in: row.bodyBytes, limit: 1) > 0)
                     occurrences = matches ? max(1, byteMatchCount(needle, in: row.bytes)) : 0
                     if cacheable { statistics.matchCounts[id] = occurrences }
+                }
+                if occurrences == 0, let header = splitHeaders[id], !term.model, header.contains(term.key) {
+                    // One contextual occurrence at most. Never report a
+                    // header-only hit as a literal match in the numeric row.
+                    headingScore += statistics.rarity * term.weight
                 }
                 if occurrences > 0 {
                     matchedTerms.insert(term.term)
@@ -334,6 +466,16 @@ enum DocumentSearchService {
             if phraseTest?.matches(contextRow, id: id, corpus: corpus, cacheable: contextCacheable) == true { score += 0.5 }
             for test in avoidTests where test.matches(contextRow, id: id, corpus: corpus, cacheable: contextCacheable) { score -= 8 }
             guard score > 0 else { return nil }
+            score += headingScore
+            let tableMatch = (locators != nil && splitHeaders[id] != nil) || tableContext?.matches(chunk.body) == true
+            if tableMatch {
+                score += locators?.weights[id] ?? 0
+            } else if let fiscal, fiscal.cost, let weight = locators?.weights[id],
+                      chunk.body.lowercased().split(whereSeparator: \.isNewline).contains(where: {
+                          $0.hasPrefix(fiscal.title) && $0.hasSuffix("figures are in " + fiscal.unit)
+                      }) {
+                score += weight
+            }
 
             // A duration question should prefer a value-bearing time section
             // over repeated topic words in an operating procedure. This is a
@@ -352,28 +494,29 @@ enum DocumentSearchService {
                 score += min(score * 0.5, 12)
             }
 
-            return DocumentSearchResult(
-                chunk: chunk,
-                score: max(1, Int(score * 1000)),
-                matchedTerms: sortedMatches
-            )
+            if tableMatch {
+                score += min(score * 0.5, 12)
+            }
+            return (DocumentSearchResult(
+                chunk: chunk, score: max(1, Int(score * 1000)), matchedTerms: sortedMatches
+            ), prefersData && NumericSearchDirectoryPolicy.isDirectory(chunk.body))
         }
 
         return Array(
             scoredResults
-                .sorted {
-                    if $0.score == $1.score {
-                        if $0.chunk.documentTitle == $1.chunk.documentTitle {
-                            if $0.chunk.ordinal != $1.chunk.ordinal { return $0.chunk.ordinal < $1.chunk.ordinal }
-                            return $0.chunk.id.uuidString < $1.chunk.id.uuidString
+                .sorted { left, right in
+                    if left.directory != right.directory { return !left.directory }
+                    let lhs = left.result, rhs = right.result
+                    if lhs.score == rhs.score {
+                        if lhs.chunk.documentTitle == rhs.chunk.documentTitle {
+                            if lhs.chunk.ordinal != rhs.chunk.ordinal { return lhs.chunk.ordinal < rhs.chunk.ordinal }
+                            return lhs.chunk.id.uuidString < rhs.chunk.id.uuidString
                         }
-
-                        return $0.chunk.documentTitle < $1.chunk.documentTitle
+                        return lhs.chunk.documentTitle < rhs.chunk.documentTitle
                     }
-
-                    return $0.score > $1.score
+                    return lhs.score > rhs.score
                 }
-                .prefix(limit)
+                .prefix(limit).map(\.result)
         )
     }
 

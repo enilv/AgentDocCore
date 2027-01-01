@@ -30,16 +30,23 @@ final class QuestionLifetimeTests: XCTestCase {
 
     @MainActor
     func testRemovalInvalidatesInFlightQuestion() async throws {
-        try await checkInvalidation(removing: true)
+        try await checkInvalidation(.remove)
     }
 
     @MainActor
     func testTaskCancellationInvalidatesInFlightQuestion() async throws {
-        try await checkInvalidation(removing: false)
+        try await checkInvalidation(.cancel)
     }
 
     @MainActor
-    private func checkInvalidation(removing: Bool) async throws {
+    func testNewContradictorySourceInvalidatesUnscopedQuestion() async throws {
+        try await checkInvalidation(.importConflict)
+    }
+
+    private enum Change { case remove, cancel, importConflict }
+
+    @MainActor
+    private func checkInvalidation(_ change: Change) async throws {
         for pauseRewrite in [true, false] {
             let start = AsyncStream<Void>.makeStream()
             let resume = AsyncStream<Void>.makeStream()
@@ -55,10 +62,13 @@ final class QuestionLifetimeTests: XCTestCase {
                 return try await library.ask("보증 기간은 얼마인가요?")
             }
             for await _ in start.stream { break }
-            if removing {
+            switch change {
+            case .remove:
                 try await library.removeDocument(id: doc.id)
-            } else {
+            case .cancel:
                 task.cancel()
+            case .importConflict:
+                try await library.importText(title: "개정 자료", text: "제품의 보증 기간은 구매일로부터 5년입니다.")
             }
             resume.continuation.yield()
             do {

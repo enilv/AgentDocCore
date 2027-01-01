@@ -63,42 +63,266 @@ let document = try await library.importText(
     text: "이 제품의 보증 기간은 구매일로부터 2년입니다."
 )
 
-let result = try await library.ask("보증 기간은 몇 년인가요?")
-print(result.answer.summary)
-for snippet in result.answer.snippets {
-    if snippet.sourceChunkID != nil { print(snippet.citation, snippet.body) }
+let result = try await library.askVerified("보증 기간은 몇 년인가요?")
+if result.searchWarnings.contains(.indexMismatch) ||
+   result.searchWarnings.contains(.indexUnavailable) {
+    print("Search used the in-memory fallback.")
+}
+if result.searchWarnings.contains(.originalUnverified) {
+    print("Some sources could not be verified.")
+}
+switch result.answer.evidenceDisposition {
+case .factualAnswer:
+    print(result.answer.summary)
+    for citation in result.answer.factualCitations {
+        print(citation.citation, citation.body)
+    }
+case .relatedOnly, .noVerifiedAnswer, .sample:
+    print("No verified answer.")
+    if let candidate = result.relatedCandidates.first,
+       let original = try await library.inspectRelatedCandidate(candidate) {
+        print("Related passage, not an answer citation:", original.documentTitle, original.location, original.passage)
+    }
 }
 
 // Remove the sample when finished.
 try await library.removeDocument(id: document.id)
 ```
 
-Use `answer.state` to distinguish a grounded answer from a refusal.
-For a refusal, search diagnostics may contain the question or expanded
-terms. Show `answer.summary` to the reader and treat only snippets with a
-`sourceChunkID` as document citations.
+The factual path intentionally withholds unsupported answers. Keep related
+retrieval results separate from verified citations. The compatibility method
+`ask` preserves the earlier raw summary and snippets; a `sourceChunkID`
+alone does not prove an answer. Reopen a candidate with
+`inspectRelatedCandidate` before displaying its original text.
 
-PDFs work the same way: `try await library.importPDF(at: manualURL)`.
+Use `try await library.importPDF(at: manualURL)` with a regular PDF file.
+Select the original file if a symbolic link is rejected. Importing the same
+file twice creates separate documents. Use document IDs to distinguish them.
 
-Input limits are enforced before extraction or search starts, and invalid
-input throws `AgentDocLibraryError` (see `AgentDocLibraryLimits`): PDFs up to
-100 MB and 2,000 pages (locked or unreadable PDFs are rejected), text up to
-16 MB, titles up to 200 characters, and questions up to 2,000 characters.
-Empty titles, text, and questions are rejected.
+For untrusted input, check the file size before loading a TXT into a
+`String`. The SDK accepts up to 16,000,000 UTF-8 bytes, 200 characters
+in a title and 2,000 in a question. NULs, excessive lines or chunks and
+empty content can also fail. PDFs are limited to 100,000,000 bytes and
+2,000 pages. PDFKit must open the file to check page count and locks.
+A scan can import without searchable text. Check `isSearchReady`.
+These limits apply per import and do not bound total library memory or
+guarantee a safe PDF. Use a sandbox and treat document text as untrusted.
+Handle `AgentDocLibraryError` and leave a fallback for file and parser errors.
 
-The facade holds document records in memory. It does not restore a
-library across launches. Stored originals and the search index are files.
+
+### Opt-in restoration
+
+Choose the storage policy once at app
+startup. Keep the returned instance in app state and share it across windows.
+
+| Choice | Next launch | Files on disk |
+| --- | --- | --- |
+| `AgentDocLibrary()` or `init(indexURL:)` | Empty catalog, even if the same index exists | Originals and index rows can remain |
+| `try await AgentDocLibrary.openPersistent()` | Restores committed imports for this host | Originals, catalog and a dedicated index |
+
+```swift
+import AgentDocCore
+
+@MainActor
+func openDocumentLibrary(keepBetweenLaunches: Bool) async throws -> AgentDocLibrary {
+    if keepBetweenLaunches {
+        return try await AgentDocLibrary.openPersistent()
+    }
+    return AgentDocLibrary()
+}
+```
+
+Call `let library = try await openDocumentLibrary(keepBetweenLaunches: true)`
+after the user opts in. Populate the list from `await library.documents`.
+Only import on an explicit add action. Use the same `askVerified` and
+`removeDocument` calls as in step 3. The [public client walkthrough](Examples/README.md#storage-across-launches)
+executes the function above across three launches.
+
+Switching modes does not migrate or erase existing files. Before disabling
+retention, offer removal through the open persistent library and verify
+the refreshed list. One persistent instance can be open per app at a
+time. Its catalog is scoped by bundle identifier, or executable path for
+an unbundled tool. Use a stable identity and an app sandbox. The identifier
+is not access control.
+
+Opening re-reads the originals, compares checksums and passage locations,
+and rebuilds a dedicated SQLite index. PDF extraction uses the same bytes
+that passed the checksum check. Before committing the rebuild, the SDK
+streams originals again and checks the catalog for changes. A detected
+mismatch rolls back the rebuild. Allow time for extraction and this extra
+read. Keep external backup or restore operations separate from opening
+the library. File changes and SQLite commits do not share a transaction.
+While open, the persistent library keeps a checksum of each published record
+in memory. A replaced record or conflicting recovery markers block citation
+verification, related passage inspection and deletion for that document.
+Before trusting a full-text shortlist, the SDK compares indexed titles,
+passage text, page and ordinal with the current in-memory chunks in the
+same SQLite read transaction. A mismatch triggers an in-memory search
+for that query. This adds work proportional to the text in scope and
+does not repair the database. Reopening rebuilds the persistent index.
+
+Check `result.searchWarnings` even when `result.results` is empty.
+Both `ask` and `askVerified` report a set of observations for that call.
+Use `answer.evidenceDisposition` separately to decide what can be displayed.
+
+| Warning | Suggested handling |
+| --- | --- |
+| `.indexMismatch` | Indexed passages disagreed with the active library. Search used memory. Reopen the persistent library to rebuild when appropriate. |
+| `.indexUnavailable` | SQLite could not be used. Search used memory. Check storage access before retrying. |
+| `.originalUnverified` | A shortlisted source was excluded. Check file access and whether the original changed or disappeared. |
+
+Warnings can coexist. An empty set means no issue was observed during this
+query. Files outside the shortlist may never have been opened. A normal
+search with no matches needs no storage warning. Do not parse localized
+answer text or infer a specific permission error from a warning.
+
+**JSON compatibility.** Existing Swift callers can keep reading `rewrite`,
+`results`, and `answer` without consuming `searchWarnings`. The SDK has no
+`Codable` format for `DocumentQuestionResult` or `DocumentSearchWarning`.
+If your app already saves a JSON summary, keep its existing keys. An optional
+array of app-defined warning codes can distinguish older records (field
+absent, status unknown) from a checked query with no warnings (`[]`).
+Avoid saving questions or passages for diagnostics. See the
+[consumer compatibility test](scripts/SearchWarnings.swift) for an example.
+
+Before returning search results, persistent queries stream and checksum
+each distinct shortlisted original. This adds file I/O. Unverifiable
+candidates are omitted and the answer is withheld. An invalid factual
+citation still throws. For questions without a named document, the SDK
+can fill gaps in the first five results from the top 24 lexical hits.
+It checks replacements in one bounded pass, so fewer results may remain.
+These links are for navigation only. A named document never falls back
+to another source.
+Previously returned values are snapshots. Clear them on changes and
+inspect a related passage again before showing it as current.
+Document and chunk IDs survive a successful reopen. An interrupted copy
+can appear as a non-searchable item for explicit removal. New persistent
+imports record a checksum before copying. This adds one streaming read of
+the selected PDF. If the private copy differs, rollback and removal refuse
+to erase it. Replacing both the pending marker and the copy after opening
+also blocks removal of a different revision. For older filename-only
+markers the SDK streams the copy on open and checks it again on removal.
+It cannot detect changes made before that open. If opening throws,
+keep the files intact and handle the error before accepting new imports.
+A changed original, incompatible extraction, damaged record or unreadable
+index can prevent opening. There is no automatic repair or migration.
+Handle these cases without silently switching to an empty library.
+
+| Failure | Recovery |
+| --- | --- |
+| `.alreadyOpen` | Reuse the current instance or release it before reopening. |
+| `.damagedRecord` | Keep the catalog intact and check for a consistent backup. |
+| `.originalMismatch` | Check the stored copy and extraction compatibility before reopening. |
+| `.unsafeStorage` | Stop using the instance and check paths and file ownership. |
+| Cancellation or other errors | Propagate cancellation. Check file access, free space and SQLite errors before retrying. |
+
+The named cases belong to `AgentDocPersistenceError`. File and SQLite errors
+can have other types. Avoid logging raw error details from private imports.
+
+Two hard links to an external PDF can be imported as separate documents.
+Removing one document leaves both external paths intact. Keep each SDK-owned
+copy independent when backing up or restoring. A hard link to a private
+copy can cause removal and reopening to fail with `unsafeStorage`.
+
+A persistent index may lack the newer receipt or alias tables. Opening
+adds those tables when the existing SDK declarations match. An unfamiliar
+definition under an SDK table name raises \`unsafeStorage\` before rebuilding.
+Preserve the backup and use the matching SDK version to inspect it.
+This check does not establish ownership of a database with identical tables.
+
+If the main SQLite index is missing or empty but a WAL, shared-memory
+or rollback journal file remains, opening throws `unsafeStorage`.
+Preserve these files together. Restore the matching main file from the
+same snapshot before retrying. A WAL can contain committed changes.
+
+Check that the original directory, catalog and SQLite files are back in
+place before reopening. Do not move files or swap
+directories under a live library. The SDK checks directory and index identity
+and rejects linked storage files. These checks cannot make a multi-file
+operation atomic against concurrent external changes. A rejected deletion
+can leave the document present. Refresh the list and clear stale answers.
+
+Application Support contains the original copies, titles, IDs, checksums
+and searchable text. The SDK adds no encryption or cloud sync. Platform
+backup settings still apply. Review the host's backup policy before opt-in.
+For a manual backup, stop all library use and preserve a consistent set
+of originals, records and SQLite files including sidecars. Copying an
+index alone cannot restore documents. Checksums detect accidental changes and
+cannot authenticate files edited by another process. Keep the catalog,
+originals and index private. No question history is saved by this feature.
+
+### Removal and recovery
+
 Call `try await library.removeDocument(id: document.id)` to remove a
-document while its record is available. Removal cancels pending questions
-with `CancellationError`. Clear displayed results and ask again against
-the remaining documents.
-The example build type-checks the Swift code from step 3 directly from
-this README. A matching sample runs in the package tests
-(`Tests/AgentDocCoreTests/ReadmeSamples.swift`, with an isolated index
-and document cleanup).
+document while its record is available. Overlapping removals of the same ID
+on one library share the result, including a failure. Removing a document
+invalidates pending questions with `CancellationError` even if deleting the
+original subsequently fails and the record is restored. Clear displayed results and ask again
+against the remaining documents.
+
+An import can introduce conflicting evidence even when the question names
+no file. A published import invalidates pending questions. A write still
+in progress at a snapshot check can also cause `CancellationError`. Retry
+after writes settle. A fully rolled-back import that leaves no retry entry
+does not invalidate a question that resumes after rollback.
+
+PDF extraction checks cancellation between pages, including on reopen.
+Rolling back a cancelled persistent import can still take one bounded
+read of the private copy to verify its identity before cleanup. A mismatched
+copy is preserved. Cancellation does not undo an already committed import.
+
+**If import or removal throws**, refresh `await library.documents` on the
+same instance. In persistent mode, deletion scans indexed passage IDs
+inside the write transaction. If a passage is missing, duplicated or
+assigned to the wrong document, deletion throws `damagedRecord` before
+removing the original. Preserve the files and close the library. A
+successful reopen rebuilds the index from validated records. Confirm
+the document again before retrying deletion.
+
+- If deleting the stored file fails, the library tries to restore the document
+  and index. A successful rollback restores search and citations.
+  In persistent mode an unverifiable original stays listed but out of search.
+  A question explicitly naming that entry can throw the verification error.
+  Check the original and record together before reopening to restore search.
+- If that rollback fails, or if registration fails and its copied file
+  cannot be cleaned up, the library retains a non-searchable entry.
+  This also applies when persistent PDF extraction is cancelled and
+  file permissions prevent cleanup. Refresh the list even on cancellation. Show
+  `document.detailSummary` and keep the delete action available. Do not
+  assume every non-searchable document is a scan. Retry with
+  `try await library.removeDocument(id: document.id)`.
+
+After a debug build, run `sh scripts/test-removal-isolation.sh` on macOS
+to exercise these failures, process interruption and reopening with synthetic
+TXT and PDF files in isolated homes.
+For an optional load probe, run
+`AGENTDOC_LOAD_PROBE=1 sh scripts/test-removal-isolation.sh`. It generates
+a synthetic 128-page illustrated PDF and repetitive TXT, then measures
+`openPersistent()` and process peak resident memory on three separate
+launches. The OS file cache is not flushed. The timings exclude answering
+questions and do not predict performance on an iPhone.
+
+An unknown document ID is a
+no-op and leaves the index untouched, even when two libraries share an index
+URL. It is not proof that an old stored original was deleted. In particular,
+calling `removeDocument` with an ID from a previous in-memory library is not
+a way to delete an original left by that library.
+
+The example build type-checks the strict Swift code from step 3 directly
+from this README. `Tests/AgentDocCoreTests/ReadmeSamples.swift` runs the
+legacy `ask` compatibility sample against the same warranty scenario, with
+an isolated index and document cleanup; it does not execute this strict
+sample. Related-only inspection and navigation have separate tests in
+`RelatedCandidateInspectionTests.swift` and `RelatedCandidatePreviewTests.swift`.
 The package-dependency, `importPDF(at:)`, and backend snippets are
-illustrative and are not compiled by that test. A runnable SwiftUI example app lives in
+illustrative and are not compiled by the README-block type-check. A runnable
+SwiftUI example app lives in
 [`Examples/QuickStartApp/`](Examples/README.md).
+
+The built-in verification path in `askVerified` bypasses custom backends.
+With `ask`, an available custom backend can receive the question, document
+identifiers and original text chunks in scope, including passages outside
+the displayed results. Review that backend's data handling before use.
 
 The default intelligence backend is rule-based and needs no model. Pass
 `FoundationModelsIntelligenceBackend()` to `AgentDocLibrary` to let Apple
@@ -114,7 +338,7 @@ materials and deposits. They cannot guarantee that all meaning is preserved.
 AgentDocCore targets the Apple Intelligence generation of Apple platforms and
 does not support earlier OS versions:
 
-- iOS 26 / macOS 26 or later
+- iOS 26 / macOS 26 or later; Windows is not supported
 - Xcode 26 or later, Swift 6.2 tools (`swift-tools-version: 6.2`, required for
   the iOS/macOS 26 platform declarations)
 - Apple Intelligence is optional at runtime: the rule-based backend is the
@@ -144,6 +368,9 @@ does not support earlier OS versions:
   are measured, not guessed (`SearchRegressionService`)
 
 ## Quality numbers
+
+Historical regression results below describe the earlier search suite.
+They do not measure the current SDK on unseen documents.
 
 Run `swift test --filter SearchQualityTests/testSyntheticBaseline` to
 generate PDFs and measure each path independently. The first local
