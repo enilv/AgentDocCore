@@ -60,7 +60,13 @@ final class PersistentDocumentStore: Sendable {
         guard let identity = Bundle.main.bundleIdentifier ?? Bundle.main.executableURL?.standardizedFileURL.path,
               !identity.isEmpty else { throw AgentDocPersistenceError.unsafeStorage }
         let key = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-        return parent.appendingPathComponent("AgentDocCoreLibrary-" + key, isDirectory: true)
+        // SQLite NOFOLLOW rejects even Apple's /var and /tmp aliases.
+        // Foundation can also enumerate receipts under their /private paths.
+        // Use one catalog spelling without resolving links below the system prefix.
+        let path = parent.path
+        let base = path.hasPrefix("/var/") || path.hasPrefix("/tmp/")
+            ? URL(fileURLWithPath: "/private" + path, isDirectory: true) : parent
+        return base.appendingPathComponent("AgentDocCoreLibrary-" + key, isDirectory: true)
     }
 
     private static let sidecarSuffixes = ["-wal", "-shm", "-journal"]

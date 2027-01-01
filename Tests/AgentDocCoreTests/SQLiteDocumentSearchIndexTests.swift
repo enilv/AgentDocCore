@@ -8,6 +8,19 @@ import XCTest
 /// (a trap on the duplicate key, and a prepare failure that silently
 /// fell back to in-memory search) instead of returning FTS results.
 final class SQLiteDocumentSearchIndexTests: XCTestCase {
+    func testPersistentCatalogUsesOnePathForSystemAliases() throws {
+        for (input, expected) in [
+            ("/var/folders/home", "/private/var/folders/home"),
+            ("/tmp/home", "/private/tmp/home"),
+            ("/private/var/mobile/home", "/private/var/mobile/home"),
+            ("/variant/tmp/home", "/variant/tmp/home")
+        ] {
+            let parent = URL(fileURLWithPath: input, isDirectory: true)
+            let catalog = try PersistentDocumentStore.directory(in: parent)
+            XCTAssertEqual(catalog.deletingLastPathComponent().path, expected)
+        }
+    }
+
     private func makeIndex() throws -> (SQLiteDocumentSearchIndex, URL) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("agentdoccore-index-test-\(UUID().uuidString)",
